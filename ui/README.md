@@ -53,3 +53,7 @@ default without committing personal paths to Git.
 Timelapse acquisition times use the filesystem birth/creation time on macOS and
 Windows. On filesystems that do not expose creation time, file modification time
 is used as a fallback.
+
+## Segmentation workbench
+
+For single-channel time-lapse TIFFs, see the separate [Cellpose-SAM guide](README_SEGMENTATION.md). It covers installation, temporal QC, mask editing and export.

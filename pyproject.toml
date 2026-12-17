@@ -21,6 +21,8 @@ dependencies = [
 
 
 [project.optional-dependencies]
+tracking = ["cellpose>=4.2.1,<5", "tifffile", "imagecodecs", "pillow"]
+
 dev = [
     "pytest",
     "ruff",

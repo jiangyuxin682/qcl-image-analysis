@@ -15,6 +15,7 @@ __pycache__/
 # Project-local Python environment used by the UI launchers.
 .venv/
 .venv-build/
+.venv-tracking/
 build/
 dist/
 

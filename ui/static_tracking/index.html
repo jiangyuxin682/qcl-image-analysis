@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QCL · Segmentation Workbench</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+html{scroll-behavior:smooth}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+#panels{display:grid;gap:10px;margin:10px 0}
+#panels figure{margin:0;min-width:0}
+#panels canvas{display:block;background:#13241f;width:100%;height:clamp(260px,48vh,650px);border-radius:9px;touch-action:none;cursor:grab}
+#panels figcaption{padding:5px;color:var(--muted);font-size:12px}
+#panels canvas.editable{cursor:crosshair}
+#workspace.compare{display:block}
+.compare #viewer{position:static}
+.compare #panels{grid-template-columns:repeat(3,minmax(0,1fr))}
+.compare #panels canvas{height:clamp(220px,27vw,540px)}
+.compare #center{outline:2px solid var(--green)}
+#viewer .inline{flex-wrap:wrap}
+#viewer button{padding:8px 12px}
+#tools [aria-pressed="true"]{background:var(--green);color:white}
+#viewer p{margin:8px 0}
+#viewer #pending{background:#fff3db;padding:10px;border-radius:8px}
+#jump{width:75px;margin:0}
+#maskInfo{overflow-wrap:anywhere}
+@media(max-width:700px){.compare #panels{grid-template-columns:1fr 1fr}.compare #middle{grid-column:1/-1;grid-row:1}.compare #panels canvas{height:180px}.compare #panels #center{height:320px}}
+#frame{accent-color:var(--green);padding:0;margin:0;flex:1;min-width:50px}
+#info,#message{overflow-wrap:anywhere}
+#message:empty{display:none}
+#message{color:#993c25;background:#fff1e9;border-radius:8px;padding:12px}
+progress{width:100%;accent-color:var(--green)}
+#workspace{align-items:start}
+#viewer{position:sticky;top:15px}
+#counter{font-variant-numeric:tabular-nums}
+@media(max-width:1050px){#workspace{grid-template-columns:1fr}#viewer{position:static}}
+#qcFocus{background:#eaf5f0;padding:10px;border-radius:8px;margin:8px 0}
+#qcFocus p{color:#114f46;font-weight:600}
+#qcEvents{padding:4px;overflow:auto;margin-bottom:10px}
+#qcEvents option{padding:6px}
+#temporal summary{cursor:pointer;margin:15px 0}
+#qcRun{margin-top:10px}
+</style>
+<script defer src="/app.js"></script>
+</head>
+<body>
+<aside>
+  <div class="brand"><span class="logo">Q</span><div><b>QCL</b><small>SEGMENTATION LAB</small></div></div>
+  <nav>
+    <button class="active" data-target="import"><i>1</i>Import stack</button>
+    <button disabled data-target="workspace"><i>2</i>Segment &amp; inspect</button>
+    <button disabled data-target="temporal"><i>3</i>Temporal QC</button>
+    <button disabled data-target="editor"><i>4</i>Correct masks</button>
+    <button disabled data-target="export"><i>5</i>Export masks</button>
+  </nav>
+  <div class="sidebar-note">Local analysis · Original files preserved<br>One stack per server. Export before replacing the stack or closing this tab.</div>
+</aside>
+<main>
+<header><div><small class="eyebrow">TIME-LAPSE MICROSCOPY</small><h1>Cellpose-SAM segmentation</h1></div><span class="badge" id="status">Waiting for data</span></header>
+<section class="card" id="import">
+  <h3>01 · Import a grayscale TIFF stack</h3>
+  <label>One 2D image per time point · .tif or .tiff
+    <input id="file" disabled type="file" accept=".tif,.tiff,image/tiff">
+  </label>
+  <p id="info" class="hint">Pages are read in file order. Each frame is segmented independently.</p>
+  <label>Import existing mask TIFF · optional, after loading the image stack
+    <input id="maskFile" type="file" disabled accept=".tif,.tiff,image/tiff">
+  </label>
+  <p id="maskInfo" class="hint">Use the matching integer label stack in the same frame order. Background = 0, one distinct ID per cell.</p>
+</section>
+<div id="message" role="alert"></div>
+<div id="analysis" hidden>
+<div class="columns" id="workspace">
+<section class="card" id="viewer">
+  <div class="toolbar"><h3 id="counter">Frame 1</h3>
+    <label>View<select id="mode"><option>Outline</option><option>Masks</option><option>Original</option></select></label>
+  </div>
+  <div class="inline">
+    <button class="secondary" id="minus" aria-label="Zoom out">−</button>
+    <b id="zoom">1×</b>
+    <button class="secondary" id="plus" aria-label="Zoom in">+</button>
+    <button class="secondary" id="fit">Fit</button>
+    <label class="check"><input type="checkbox" id="compare">Compare adjacent frames</label>
+  </div>
+  <div id="editor">
+    <h3>04 · Correct masks</h3>
+    <div class="inline" id="tools"></div>
+    <p id="guide" class="hint"></p>
+    <div class="inline">
+      <button class="secondary" id="undo">Undo</button>
+      <button class="secondary" id="redo">Redo</button>
+      <button class="secondary" id="reset">Reset frame</button>
+      <button class="secondary" id="cancel" disabled>Cancel</button>
+    </div>
+    <div id="qcFocus" hidden>
+      <p id="qcLabel"></p>
+      <div class="inline">
+        <button class="secondary" id="qcBack">Previous event</button>
+        <button class="secondary" id="qcNext">Next event</button>
+        <button class="primary" id="qcPreview">Preview split</button>
+        <button class="secondary" id="qcClose">Hide event</button>
+      </div>
+    </div>
+    <p id="pending" role="status" hidden>Preview only · <span id="proposal"></span> <button class="primary" id="apply">Apply edit</button></p>
+  </div>
+  <div id="panels">
+    <figure hidden><figcaption></figcaption><canvas id="before" aria-label="Previous frame"></canvas></figure>
+    <figure id="middle"><figcaption></figcaption><canvas id="center" aria-label="Current frame mask editor"></canvas></figure>
+    <figure hidden><figcaption></figcaption><canvas id="after" aria-label="Next frame"></canvas></figure>
+  </div>
+  <div class="inline">
+    <button id="prev" class="secondary" aria-label="Previous frame">◀</button>
+    <input id="jump" type="number" min="1" value="1" aria-label="Jump to frame">
+    <input id="frame" type="range" min="1" value="1" aria-label="Frame">
+    <button id="next" class="secondary" aria-label="Next frame">▶</button>
+  </div>
+  <p id="count" role="status"></p>
+  <small>Display stretches each frame to the 1st–99th percentiles. Colors identify masks within this frame only.</small>
+</section>
+<div>
+<section class="card">
+  <h3>02 · Segment &amp; inspect</h3>
+  <form id="form">
+  <fieldset id="params">
+    <label>Model<select id="model"><option value="cpsam_v2">Cellpose-SAM v2</option><option value="cpsam">Cellpose-SAM original</option></select></label>
+    <div class="fields">
+      <label>Device<select id="device"><option value="auto">Auto</option><option value="cpu">CPU</option></select></label>
+      <label>Diameter (px)<input id="diameter" required type="number" min="0" value="0"></label>
+      <label>Flow threshold<input id="flow_threshold" required type="number" min="0" step="any" value="0.4"></label>
+      <label>Cell probability<input id="cellprob_threshold" required type="number" step="any" value="0"></label>
+      <label>Min. area (px²)<input id="min_size" required type="number" min="1" value="15"></label>
+      <label class="check"><input id="invert" type="checkbox">Invert input</label>
+    </div>
+    <p class="hint">Diameter 0 keeps native scale. Lower cell probability to include weaker signals. Invert for dark cells on a bright background.</p>
+    <div class="inline"><button class="secondary" id="single">Run current frame</button><button class="primary" id="all">Run all frames</button></div>
+  </fieldset>
+  </form>
+  <p id="detail" role="status"></p>
+  <progress id="progress" value="0"></progress>
+  <button class="secondary" id="stop" hidden>Stop after this frame</button>
+</section>
+<section class="card" id="temporal">
+  <h3>03 · Temporal consistency</h3>
+  <p class="hint">Flag a local count drop when total mask area stays stable. Increases are allowed. Large losses and uncertain matches stay review-only.</p>
+  <form id="qcForm">
+    <fieldset id="qcParams">
+      <div class="fields">
+        <label>Window (± frames)<input id="windowSize" type="number" min="1" max="12" required value="2"></label>
+        <label>Search margin (px)<input id="margin" type="number" min="0" max="500" required value="10"></label>
+        <label>Max area decrease (%)<input id="decrease" type="number" min="0" max="100" required value="20"></label>
+        <label>Min overlap (%)<input id="overlap" type="number" min="1" max="100" required value="30"></label>
+        <label>Persistence (frames)<input id="persistence" type="number" min="1" max="2" required value="2"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="excludeEdges" checked>Exclude image boundary events</label>
+      <label class="check"><input type="checkbox" id="increases" checked>Show increases and possible divisions</label>
+      <label class="check"><input type="checkbox" id="gaps" checked>Show possible missing cells</label>
+      <label class="check"><input type="checkbox" id="suggest" checked>Suggest watershed splits</label>
+      <label>Correction mode<select id="qcMode"><option value="review">Review before applying</option><option value="auto">Apply strict two-cell matches</option></select></label>
+      <details><summary>How matches are scored</summary>
+        <p class="hint">Each reference cell must have its center inside the expanded box and enough of its area inside the target mask. Area is compared with the median combined area of matching groups. For lost overlap, the percentage measures foreground lost inside the previous footprint.</p>
+        <p class="hint">Automatic splits require consistent pairs on both sides for at least two frames each, ≤10% area change, and two substantial parts. Edited frames are protected. Review the results before export.</p>
+      </details>
+      <button class="primary" id="qcRun">Run temporal QC</button>
+    </fieldset>
+  </form>
+  <p id="qcStatus" role="status">Complete segmentation or import a full label stack to begin.</p>
+  <fieldset id="qcList" hidden>
+    <label>Local changes<select id="qcEvents" size="6"></select></label>
+    <button class="secondary" id="qcOpen">Inspect selected event</button>
+  </fieldset>
+</section>
+<section class="card" id="export">
+  <h3>05 · Export masks</h3>
+  <p class="hint">Integer labels at original resolution. Background is 0. Current and stack TIFF include applied edits. Original stack preserves the imported or predicted masks before edits.</p>
+  <div class="inline"><button class="secondary" id="save">Current TIFF</button><button class="primary" id="saveAll">Stack TIFF</button></div><div class="inline"><button class="secondary" id="original">Original stack TIFF</button></div>
+</section>
+</div>
+</div>
+</div>
+</main>
+</body></html>

@@ -10,6 +10,12 @@ Read these guides in order:
 2. **[User guide](ui/QUICKSTART.md)**: raw CSV input, Sections 1–10, CNR, timelapse, folder comparison, exporting, and reproducing an analysis.
 3. **[Processing reference](ui/README_PROCESSING.md)**: detailed parameters, algorithms, output files, and verification.
 
+## Cellpose-SAM segmentation
+
+For grayscale time-lapse TIFFs, open the [Segmentation Workbench guide](ui/README_SEGMENTATION.md).
+The standalone app runs on port 8771. You can segment a stack or import existing
+labels, check for local count changes, correct masks and export label TIFFs.
+
 ## Installation and updates
 
 Follow [the installation guide](ui/INSTALLATION.md) in order:
