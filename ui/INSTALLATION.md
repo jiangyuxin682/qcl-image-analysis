@@ -190,6 +190,11 @@ The browser normally opens **http://127.0.0.1:8766** automatically. If it does n
 
 Follow the [user guide](QUICKSTART.md) for Sections 1–10. Export before stopping the app or refreshing the workspace. **Lightweight exports require matching original raw data for reproduction**, so keep the original files. Sessions live in memory and are not automatically saved.
 
+Section 1 also includes [FTIR spectra and Incubator operating data](QUICKSTART.md#standalone-viewers).
+Both run in the browser with the standard installation. You can open TXT files
+without loading images or installing FFmpeg. Download plots and absorbance CSVs
+separately before reloading the page or stopping the app.
+
 ## 7. Start again and stop
 
 For later sessions, open the same project in VS Code, open its terminal, and run only the launch command from step 6. No new fork, clone, environment, or dependency installation is needed.

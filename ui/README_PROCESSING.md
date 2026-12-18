@@ -13,14 +13,84 @@ The app opens at http://127.0.0.1:8766; append `--port 8776` if needed.
 Keep the server running and export before exit. The separate `ui/app.py`
 is the legacy interface.
 
-## Incubator recordings in Section 1
+## Standalone viewers in Section 1
 
-Use **Import incubator data** to select a TXT log containing a `time_s` CSV
-header and numeric rows, optionally prefixed with `[YYYY-MM-DD HH:MM:SS]`.
-All available measurements are plotted by default: air and medium temperature,
-humidity, heater/humidifier/fan/servo states, their standby flags, and raw water
-level. Use the checkboxes to hide individual plots. All plots share elapsed time
-in hours. Statistics start/end controls select an inclusive interval for the
+**FTIR spectra** and **Incubator operating data** run locally in the browser,
+independently of image discovery and processing. Use **Clear plots** on either
+panel to unload its files and plots, including any reference spectrum, without
+changing the other panel or deleting files on disk. You can select the same file
+again. Download results before clearing or refreshing. Section 10 project ZIPs
+exclude these files, plots and viewer settings. The **Section 1 · Full spectrum**
+export option covers the image ROI spectrum only.
+
+## FTIR spectra
+
+Select **Sample R · TXT** to plot reflectance. The viewer accepts headerless TXT
+or CSV files with at least two rows. Each row contains a positive wavenumber in
+cm⁻¹ and a finite reflectance, separated by a comma or whitespace. Wavenumbers
+must increase or decrease strictly. For example, a sample file could contain
+
+```text
+2000,0.10
+1800,0.20
+1600,0.15
+```
+
+Add **Reference R₀ · TXT (optional)** using the same reflectance scale as R.
+The upper plot shows both curves and the lower plot shows
+`A = −log₁₀(R/R₀)`. For example, R = 0.10 and R₀ = 0.50 give A ≈ 0.699.
+Use **Remove reference** to keep only the sample.
+
+- Both plots use sample wavenumbers within the reference domain. The viewer linearly interpolates R₀ in wavenumber where necessary and never extrapolates. The status line reports the point counts. If fewer than two sample points overlap, only R appears.
+- A zero or negative R or R₀ leaves a gap in A. If no valid absorbance remains, the viewer shows reflectance only and disables CSV download.
+- **Wavenumber (cm⁻¹)** decreases from left to right. **Wavelength (µm)** increases from left to right using `λ = 10000 / wavenumber`. Switching units preserves the spectral interval. The linked cursors snap to the closest plotted X sample.
+- Enter the smaller value in **Min** even on a descending axis. Click **Apply ranges** or press Enter. Horizontal dragging adjusts X on both plots. Vertical dragging adjusts Y on the selected plot. A rectangle adjusts both. **Reset X and Y ranges** restores the full plotted domain and automatic Y limits.
+- **Download PNG** saves the current axes, curves and legends together at 1920 pixels wide as `<sample>-ftir.png`.
+- **Download absorbance CSV** saves `<sample>-absorbance.csv` with columns `wavenumber_cm-1`, `wavelength_um` and `absorbance` in descending wavenumber order. The file includes the full overlapping grid regardless of zoom. Undefined absorbance cells are empty.
+
+## Incubator operating data
+
+Select **Incubator log · TXT** for a single recording. The first CSV column
+must be `time_s`, followed by at least one recognized channel. A bracketed
+timestamp such as `[2026-01-01 12:00:00]` may precede each line. For example
+
+```text
+time_s,temperature_C,temperatureMedium_C,humidity_pct,heater
+0,40.12,36.72,39.51,1
+1,40.13,36.74,39.50,0
+```
+
+All available channels start visible. The viewer also recognizes `humidifier`,
+`fan`, `servo`, `heaterStandby`, `humidifierStandby`, `fanStandby`,
+`servoStandby` and `waterLevel`. Binary states use 0 or 1, including standby
+flags. Water level uses raw sensor units. The viewer counts and skips invalid
+rows. Repeated or decreasing elapsed times and conflicting headers stop import.
+Split recordings at device restarts.
+
+### Medium temperature smoothing
+
+**Smooth medium temperature** is enabled by default for `temperatureMedium_C`.
+Both settings accept positive values in seconds and update the plot automatically.
+
+| Control | Default | Calculation at each timestamp |
+| --- | --- | --- |
+| Median window · s | 5 | Median of raw readings within half the window on either side (±2.5 s) |
+| Gaussian σ · s | 120 | Weighted mean of those medians within ±3σ (±360 s), with weights proportional to `exp(−0.5 × (Δt/σ)²)` |
+
+The filters use elapsed seconds across the full recording. At the edges they use
+available samples and normalize the Gaussian weights. Zooming leaves the filtered
+values unchanged. **Show raw overlay** draws the original trace faintly behind
+the curve. **Reset smoothing defaults** restores both parameter values.
+Smoothing can hide short excursions. Check raw data when investigating spikes.
+
+### Display, statistics and downloads
+
+All plots share elapsed time in hours. Use the channel checkboxes to choose plots.
+Statistics use raw samples by default. Select **Use smoothed medium temperature
+for statistics** to summarize the filtered trace while smoothing is enabled.
+The filter can use readings outside the statistics interval. Only timestamps
+inside the inclusive interval count toward the summary. Other channels are unchanged.
+Statistics start/end controls select an inclusive interval for the
 continuous measurements' mean, population standard deviation, minimum and maximum;
 the green band highlights this interval. Set **Display start/end** and click
 **Apply display range** (or press Enter), or drag horizontally within any plot to
@@ -28,9 +98,8 @@ zoom all plots to the same time interval. Y axes adapt to visible data; statisti
 keep their independent interval. **Reset to full recording** restores the full view.
 **Download PNG** saves the currently visible time range, plots and statistics as one white-background
 image at 1960 pixels wide, named after the imported log.
-Invalid rows are counted and skipped; repeated or decreasing elapsed times are
-rejected to avoid silently merging device restarts. Recordings remain local to the
-browser tab, are independent of image processing, and are not saved in project ZIPs.
+The PNG includes the active smoothing parameters and identifies raw or smoothed
+medium temperature statistics when smoothing is enabled.
 
 ## How the workflow works
 
@@ -698,6 +767,8 @@ are excluded from the comparison gate and its diagnostics.
 
 
 ## Include the Section 1 full spectrum in Section 10
+
+This option applies only to spectra calculated from QCL images. Use the separate downloads in [FTIR spectra](#ftir-spectra) and [Incubator operating data](#incubator-operating-data) for standalone files.
 
 The **Section 1 · Full spectrum** selector is independent of stage-image CSVs:
 

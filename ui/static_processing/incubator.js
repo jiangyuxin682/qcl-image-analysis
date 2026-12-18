@@ -33,6 +33,38 @@
     if(!available.length)throw Error('No recognized incubator measurements found.');
     return {rows,fields:available,skipped};
   }
+  const mediumKey='temperatureMedium_C';
+  function validSmoothing(windowSeconds,sigma){
+    return Number.isFinite(windowSeconds)&&windowSeconds>0&&Number.isFinite(3*sigma)&&sigma>0;
+  }
+  // Filter the full recording once, using elapsed seconds even for uneven sampling.
+  function smoothMedium(rows,windowSeconds=5,sigma=120){
+    if(!validSmoothing(windowSeconds,sigma))throw RangeError('Smoothing parameters must be positive seconds.');
+    function centered(radius,reduce){
+      let left=0,right=0;
+      return rows.map(({time_s},i)=>{
+        while(rows[left].time_s<time_s-radius)left++;
+        while(right<rows.length&&rows[right].time_s<=time_s+radius)right++;
+        return reduce(left,right,i);
+      });
+    }
+    const medians=centered(windowSeconds/2,(left,right)=>{
+      const values=rows.slice(left,right).map(r=>r[mediumKey]).sort((a,b)=>a-b);
+      const mid=Math.floor(values.length/2);
+      return values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
+    });
+    return centered(3*sigma,(left,right,i)=>{
+      const {time_s}=rows[i];
+      let sum=0,weights=0;
+      for(let j=left;j<right;j++){
+        const z=(rows[j].time_s-time_s)/sigma;
+        const weight=Math.exp(-0.5*z*z);
+        sum+=weight*(medians[j]-medians[i]);
+        weights+=weight;
+      }
+      return {time_s,[mediumKey]:medians[i]+sum/weights};
+    });
+  }
   function statistics(rows,key,start,end){
     let n=0,mean=0,m2=0,min=Infinity,max=-Infinity;
     for(const row of rows){if(row.time_s<start||row.time_s>end)continue;const v=row[key];n++;const d=v-mean;mean+=d/n;m2+=d*(v-mean);min=Math.min(min,v);max=Math.max(max,v);}
@@ -65,7 +97,7 @@
     if(!Number.isFinite(start)||!Number.isFinite(end)||start<min||end>max||start>end||(start===end&&min!==max))throw Error(`Choose a display interval within ${min}–${max} h, with start < end.`);
     return [start,end];
   }
-  root.QCLIncubator={parse,statistics,fields,windowPoints,displayRange};
+  root.QCLIncubator={parse,smoothMedium,statistics,fields,windowPoints,displayRange};
   if(typeof document==='undefined')return;
   const panel=document.querySelector('#incubator-panel');if(!panel)return;
   const $=s=>panel.querySelector(s);
@@ -108,6 +140,25 @@
     });
     svg.addEventListener('pointercancel',cancel);svg.addEventListener('lostpointercapture',cancel);
   }
+  const medianInput=$('#incubator-median'),sigmaInput=$('#incubator-sigma');
+  let windowSeconds=Number(medianInput.defaultValue),sigma=Number(sigmaInput.defaultValue);
+  function updateSmoothing(enabled){
+    medianInput.disabled=sigmaInput.disabled=$('#incubator-smoothing-reset').disabled=!enabled;
+    $('#incubator-smoothing-help').hidden=!enabled;
+    const width=medianInput.valueAsNumber,scale=sigmaInput.valueAsNumber;
+    const valid=validSmoothing(width,scale);
+    $('#incubator-smoothing-status').textContent=enabled&&!valid
+      ?'Enter two positive values in seconds. The plot keeps the last valid settings.':'';
+    if(!enabled)return;
+    if(valid){windowSeconds=width;sigma=scale;}
+    $('#incubator-median-radius').textContent=windowSeconds/2;
+    $('#incubator-gaussian-radius').textContent=Number((3*sigma).toPrecision(12));
+    if(data.windowSeconds!==windowSeconds||data.sigma!==sigma){
+      data.medium=smoothMedium(data.rows,windowSeconds,sigma);
+      data.windowSeconds=windowSeconds;
+      data.sigma=sigma;
+    }
+  }
   function render(){
     if(!data)return;
     const start=Number($('#incubator-start').value)*3600,end=Number($('#incubator-end').value)*3600;
@@ -115,18 +166,31 @@
     $('#incubator-range-status').textContent=valid?'Statistics use samples within the inclusive interval (population standard deviation).':'Enter a valid statistics interval: 0 ≤ start ≤ end.';
     const plots=$('#incubator-plots');plots.replaceChildren();
     const rows=data.rows,[t0,t1]=view;
+    $('#incubator-medium-options').hidden=!$('#incubator-field-'+mediumKey)?.checked;
+    const smooth=$('#incubator-smooth').checked;
+    updateSmoothing(smooth&&!$('#incubator-medium-options').hidden);
+    $('#incubator-raw').disabled=$('#incubator-smooth-stats').disabled=!smooth;
     const x=t=>100+(t-t0)/(t1-t0||1)*850;
     for(const f of data.fields){
       if(!$('#incubator-field-'+f.key).checked)continue;
       const block=node('div');block.className='incubator-plot';
       const heading=node('div');heading.className='incubator-plot-heading';
       const title=node('strong',f.label+(f.unit?' ('+f.unit+')':''));title.style.color=f.color;heading.append(title);
-      if(!f.binary){const s=valid?statistics(rows,f.key,start,end):null;heading.append(node('span',s?`Mean ${s.mean.toFixed(2)} ± ${s.sd.toFixed(2)} ${f.unit} · Min ${s.min.toFixed(2)} · Max ${s.max.toFixed(2)} · n = ${s.n}`:valid?'No samples in the statistics interval.':'Statistics interval is invalid.'));}
+      const filtered=f.key===mediumKey&&smooth;
+      const overlay=filtered&&$('#incubator-raw').checked;
+      const useFilteredStats=filtered&&$('#incubator-smooth-stats').checked;
+      if(filtered)title.textContent+=` · ${windowSeconds} s median, Gaussian σ = ${sigma} s`+(overlay?' · faint line = raw':'');
+      if(!f.binary){
+        const s=valid?statistics(useFilteredStats?data.medium:rows,f.key,start,end):null;
+        const prefix=filtered?(useFilteredStats?'Smoothed · ':'Raw · '):'';
+        heading.append(node('span',prefix+(s?`Mean ${s.mean.toFixed(2)} ± ${s.sd.toFixed(2)} ${f.unit} · Min ${s.min.toFixed(2)} · Max ${s.max.toFixed(2)} · n = ${s.n}`:valid?'No samples in the statistics interval.':'Statistics interval is invalid.')));
+      }
       block.append(heading);
       const height=f.binary?92:170,bottom=height-28,top=12;
       const svg=svgNode('svg',{viewBox:`0 0 980 ${height}`,role:'img','aria-label':f.label+' versus elapsed time in hours'});
-      const points=windowPoints(rows,f.key,t0*3600,t1*3600,f.binary);
-      let lo=Infinity,hi=-Infinity;for(const p of points){lo=Math.min(lo,p.value);hi=Math.max(hi,p.value);}
+      const points=windowPoints(filtered?data.medium:rows,f.key,t0*3600,t1*3600,f.binary);
+      const raw=overlay?windowPoints(rows,f.key,t0*3600,t1*3600):[];
+      let lo=Infinity,hi=-Infinity;for(const series of [points,raw])for(const p of series){lo=Math.min(lo,p.value);hi=Math.max(hi,p.value);}
       if(f.binary){lo=0;hi=1;}else{const pad=(hi-lo)*.1||Math.max(Math.abs(hi)*.02,1);lo-=pad;hi+=pad;}
       const y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
       svg.append(svgNode('rect',{x:100,y:top,width:850,height:bottom-top,fill:'white',stroke:'#aaa'}));
@@ -134,10 +198,18 @@
       for(let i=0;i<=5;i++){const t=t0+(t1-t0)*i/5,xx=x(t);svg.append(svgNode('line',{x1:xx,x2:xx,y1:top,y2:bottom,stroke:'#ddd','stroke-dasharray':'3 3'}));svg.append(svgNode('text',{x:xx,y:height-8,'text-anchor':'middle'},t.toFixed(Math.min(10,Math.max(3,Math.ceil(-Math.log10((t1-t0)/5||1))+1)))));}
       for(let i=0;i<=(f.binary?1:3);i++){const v=lo+(hi-lo)*i/(f.binary?1:3),yy=y(v);svg.append(svgNode('text',{x:90,y:yy+4,'text-anchor':'end'},f.binary?(v?'ON':'OFF'):v.toFixed(1)));if(!f.binary)svg.append(svgNode('line',{x1:100,x2:950,y1:yy,y2:yy,stroke:'#ddd','stroke-dasharray':'3 3'}));}
       // Retain every visible sample and transition; boundaries preserve the signal shape.
-      let d='';for(let i=0;i<points.length;i++){const xx=x(points[i].time_s/3600).toFixed(2),yy=y(points[i].value).toFixed(2);d+=i?(f.binary?`H${xx}V${yy}`:`L${xx},${yy}`):`M${xx},${yy}`;}
-      if(f.binary)d+=`V${bottom}H100Z`;
-      svg.append(svgNode('path',{d,fill:f.binary?f.color:'none',stroke:f.color,'stroke-width':f.binary?.6:1.3,'vector-effect':'non-scaling-stroke'}));
-      if(points.length===1)svg.append(svgNode('circle',{cx:x(points[0].time_s/3600),cy:y(points[0].value),r:3,fill:f.color}));
+      function drawSeries(series,opacity){
+        let d='';
+        for(let i=0;i<series.length;i++){
+          const xx=x(series[i].time_s/3600).toFixed(2),yy=y(series[i].value).toFixed(2);
+          d+=i?(f.binary?`H${xx}V${yy}`:`L${xx},${yy}`):`M${xx},${yy}`;
+        }
+        if(f.binary)d+=`V${bottom}H100Z`;
+        svg.append(svgNode('path',{d,opacity,fill:f.binary?f.color:'none',stroke:f.color,'stroke-width':f.binary?.6:1.3,'vector-effect':'non-scaling-stroke'}));
+        if(series.length===1)svg.append(svgNode('circle',{cx:x(series[0].time_s/3600),cy:y(series[0].value),r:3,fill:f.color,opacity}));
+      }
+      if(overlay)drawSeries(raw,.22);
+      drawSeries(points,1);
       bindZoom(svg,top,bottom,t0,t1);
       block.append(svg);plots.append(block);
     }
@@ -188,12 +260,45 @@
     }catch(error){$('#incubator-export-status').textContent='Download failed: '+error.message;}
     finally{if(imageURL)URL.revokeObjectURL(imageURL);exporting=false;$('#incubator-download').disabled=!$('#incubator-plots').querySelector('.incubator-plot');}
   }
+  let smoothingTimer;
+  for(const input of [medianInput,sigmaInput]){
+    input.addEventListener('input',()=>{
+      clearTimeout(smoothingTimer);
+      smoothingTimer=setTimeout(render,250);
+    });
+  }
+  $('#incubator-medium-options').addEventListener('change',()=>{
+    clearTimeout(smoothingTimer);
+    render();
+  });
+  $('#incubator-smoothing-reset').addEventListener('click',()=>{
+    clearTimeout(smoothingTimer);
+    medianInput.value=medianInput.defaultValue;
+    sigmaInput.value=sigmaInput.defaultValue;
+    render();
+  });
   $('#incubator-download').addEventListener('click',downloadPNG);
+  const emptyStatus=$('#incubator-status').textContent;
+  $('#incubator-clear-plots').addEventListener('click',()=>{
+    ++revision;
+    clearTimeout(smoothingTimer);
+    data=null;
+    view=null;
+    $('#incubator-file').value='';
+    $('#incubator-plots').replaceChildren();
+    $('#incubator-fields').replaceChildren();
+    $('#incubator-controls').hidden=true;
+    $('#incubator-status').textContent=emptyStatus;
+    $('#incubator-export-status').textContent='';
+    $('#incubator-clear-plots').disabled=true;
+  });
   $('#incubator-file').addEventListener('change',async event=>{
     const file=event.target.files[0];if(!file)return;const current=++revision;
+    $('#incubator-clear-plots').disabled=false;
     $('#incubator-status').textContent='Reading '+file.name+'…';
     try{
-      const next=parse(await file.text());if(current!==revision)return;data=next;recordingName=file.name.replace(/\.[^.]+$/,'');
+      const next=parse(await file.text());if(current!==revision)return;
+      data=next;recordingName=file.name.replace(/\.[^.]+$/,'');
       $('#incubator-status').textContent=`${file.name} · ${data.rows.length.toLocaleString()} samples · ${(data.rows[0].time_s/3600).toFixed(3)}–${(data.rows[data.rows.length-1].time_s/3600).toFixed(3)} h${data.skipped?' · '+data.skipped+' invalid / non-data lines skipped':''}`;
       $('#incubator-controls').hidden=false;
       $('#incubator-start').value=String(data.rows[0].time_s/3600);

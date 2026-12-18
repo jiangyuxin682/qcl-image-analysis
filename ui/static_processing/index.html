@@ -9,11 +9,77 @@
 <section data-step="1"><div id="multi-folder-option" class="card"><label class="check"><input id="multi-folder-mode" type="checkbox">Compare multiple folders in dataset tabs</label><p class="hint">Each folder keeps its own patterns, ROIs and color scales. Parameter sharing can be switched on or off in Sections 2, 3, 5 and 6.</p><a id="open-multi-folder" class="secondary" href="/compare" hidden>Open multi-folder comparison →</a></div><div class="intro"><span>01 · IMPORT DATA &amp; INSPECT FULL SPECTRUM</span><h2>Import data &amp; inspect full spectrum</h2><p>Choose a stacks folder, one pattern folder, or a CSV file. All matching spectral images will be detected.</p></div>
 <div class="card"><h3>Choose raw data</h3><label>Input type<select id="data-input-kind"><option value="folder">Data folder</option><option value="files">Spectral CSV files</option></select></label><label id="data-folder-label">Local data folder<span class="file-picker"><button id="data-folder" type="button" class="file-picker-button" aria-describedby="data-folder-path">Choose Folder</button><span id="data-folder-path" class="file-picker-status" aria-live="polite">No folder chosen</span></span></label><label id="data-files-label" hidden>Spectral CSV files<input id="data-files" type="file" accept=".csv,text/csv" multiple></label><p class="hint">Choose a stacks, pattern, or acquisition folder. For CSV selection, select all required bands from one pattern; the browser cannot read unselected sibling files. Folders are read directly from disk without an upload limit. CSV files are streamed to temporary disk storage. Keep the source folder available during processing.</p><button id="discover" class="primary">Import files and detect wavenumbers →</button></div>
 <div id="reproduce-import" class="card"><h3>Import processing ZIP</h3><p>Reproduce a saved project using embedded or matching external raw data, or apply saved settings to new raw data. Successful import replaces this dataset session; invalid packages leave it unchanged.</p><label>Processing project ZIP<input id="reproduce-file" type="file" accept=".zip,application/zip"></label><div id="project-import-options"></div><button id="reproduce" class="primary">Reproduce processing →</button><p class="hint">Up to 1 GiB compressed / 4 GiB expanded. Legacy result-only ZIPs need to be re-exported. Videos and line profiles are not restored. Use the multi-folder workspace to import multi-dataset ZIPs.</p></div>
-<div id="incubator-panel" class="card"><h3>Import incubator data</h3>
+<div id="ftir-panel" class="card">
+  <div class="plot-panel-heading">
+    <h3>FTIR spectra</h3>
+    <button type="button" class="secondary" id="ftir-clear-plots" disabled>Clear plots</button>
+  </div>
+  <p class="hint">Choose R to plot reflectance. Add a reference R₀ to compare both spectra and plot absorbance A = −log₁₀(R/R₀). Files stay in this tab and are excluded from project exports.</p>
+  <div class="fields">
+    <label>Sample R · TXT<input id="ftir-r" type="file" accept=".txt,.csv,text/plain,text/csv"></label>
+    <label>Reference R₀ · TXT (optional)<input id="ftir-ref" type="file" accept=".txt,.csv,text/plain,text/csv"></label>
+  </div>
+  <div class="toolbar">
+    <div role="group" aria-label="FTIR horizontal axis">
+      <button type="button" class="secondary" id="ftir-wn" aria-pressed="true">Wavenumber (cm⁻¹)</button>
+      <button type="button" class="secondary" id="ftir-wl" aria-pressed="false">Wavelength (µm)</button>
+    </div>
+    <button type="button" class="secondary" id="ftir-clear" disabled>Remove reference</button>
+  </div>
+  <p class="hint" id="ftir-status" role="status">Two columns per file, wavenumber (cm⁻¹) followed by reflectance. Use the same reflectance units for both files.</p>
+  <div id="ftir-view" hidden>
+    <div class="ftir-ranges">
+      <div id="ftir-x-range"><strong>X · <span id="ftir-unit"></span></strong>
+        <div class="fields"><label>Min<input type="number" step="any" id="ftir-x-min"></label>
+        <label>Max<input type="number" step="any" id="ftir-x-max"></label></div>
+      </div>
+      <div id="ftir-value-range"><strong>Reflectance Y</strong>
+        <div class="fields"><label>Min<input type="number" step="any" id="ftir-value-min"></label>
+        <label>Max<input type="number" step="any" id="ftir-value-max"></label></div>
+      </div>
+      <div id="ftir-a-range"><strong>Absorbance Y</strong>
+        <div class="fields"><label>Min<input type="number" step="any" id="ftir-a-min"></label>
+        <label>Max<input type="number" step="any" id="ftir-a-max"></label></div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button type="button" class="secondary" id="ftir-apply">Apply ranges</button>
+      <button type="button" class="secondary" id="ftir-reset">Reset X and Y ranges</button>
+      <button type="button" class="secondary" id="ftir-png">Download PNG</button>
+      <button type="button" class="secondary" id="ftir-csv" disabled>Download absorbance CSV</button>
+    </div>
+    <p class="hint">Drag a rectangle to zoom. Both plots share X. Only the selected plot changes its Y range. PNG uses the current view. CSV includes the full overlapping spectrum with blank cells for undefined absorbance.</p>
+    <div id="ftir-feedback" role="status"></div>
+  </div>
+  <div id="ftir-plots"></div>
+</div>
+<div id="incubator-panel" class="card">
+  <div class="plot-panel-heading">
+    <h3>Incubator operating data</h3>
+    <button type="button" class="secondary" id="incubator-clear-plots" disabled>Clear plots</button>
+  </div>
 <label>Incubator log · TXT<input id="incubator-file" type="file" accept=".txt,.csv,text/plain,text/csv"></label>
 <p class="hint">View a recording independently of image processing. All available measurements are shown by default. Data stays in this browser tab and is not included in project exports.</p>
 <p id="incubator-status" role="status">No incubator recording imported.</p>
 <div id="incubator-controls" hidden><div id="incubator-fields" class="incubator-fields"></div>
+<div id="incubator-medium-options" hidden>
+  <div class="incubator-fields">
+    <label class="check"><input type="checkbox" id="incubator-smooth" aria-describedby="incubator-smoothing-help" checked>Smooth medium temperature</label>
+    <label class="check"><input type="checkbox" id="incubator-raw">Show raw overlay</label>
+    <label class="check"><input type="checkbox" id="incubator-smooth-stats">Use smoothed medium temperature for statistics</label>
+  </div>
+  <div class="fields">
+    <label>Median window · s<input id="incubator-median" type="number" min="0" step="any" value="5" required></label>
+    <label>Gaussian σ · s<input id="incubator-sigma" type="number" min="0" step="any" value="120" required></label>
+  </div>
+  <button id="incubator-smoothing-reset" type="button" class="secondary">Reset smoothing defaults</button>
+  <span class="hint" id="incubator-smoothing-status" role="status"></span>
+  <p class="hint" id="incubator-smoothing-help"><strong>How the display is smoothed</strong><br>
+    1. At each timestamp, the app takes the median temperature within ±<span id="incubator-median-radius"></span> s to reduce isolated spikes.<br>
+    2. It then averages these medians within ±<span id="incubator-gaussian-radius"></span> s (3σ) using Gaussian weights. Closer samples carry more weight.<br>
+    The app smooths the full recording before zooming, so changing the display range leaves the curve unchanged. Statistics use raw samples by default.
+  </p>
+</div>
 <div class="fields"><label>Display start · h<input id="incubator-display-start" type="number" min="0" step="any"></label><label>Display end · h<input id="incubator-display-end" type="number" min="0" step="any"></label></div>
 <div class="toolbar"><button id="incubator-display-apply" type="button" class="secondary">Apply display range</button><button id="incubator-display-reset" type="button" class="secondary">Reset to full recording</button></div>
 <p id="incubator-display-status" class="hint" role="status"></p><p class="hint">Enter times and apply, or drag horizontally inside any plot to zoom all plots together. Y axes adapt to the visible data. Statistics use their independent interval below. PNG downloads use the current display range.</p>
@@ -77,4 +143,4 @@
 <section data-step="10" hidden><div class="intro"><span>10 · EXPORT RESULTS</span><h2>Export results</h2><p>Download the processed results for this dataset. Creating a timelapse is optional.</p></div>
 <div id="reproduction-report" class="card" hidden><h3>Reproduction verification</h3><p id="reproduction-summary"></p><p id="reproduction-environment" class="hint"></p><button id="download-reproduction-report" class="secondary">Download verification report</button><details><summary>Numerical checks</summary><div id="reproduction-checks" class="table-wrap"></div></details></div><div class="card export"><div><h3>Export reproducible project</h3><p>Choose the content to export. Reproduction settings are always included; raw images and result CSVs are optional. Import this ZIP in Section 1 to reproduce Sections 2–8.</p><div id="project-export-options"></div><label>ZIP file name<input id="export-zip-name" type="text" value="qcl-processing" maxlength="160" placeholder="qcl-processing" spellcheck="false"></label><p class="hint">The .zip extension is added automatically.</p></div><a id="download" href="/api/export" class="primary">Download project ZIP ↓</a></div></section>
 <footer>QCL Processing · Local session · All heatmaps use inferno</footer>
-</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>
+</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/ftir.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>

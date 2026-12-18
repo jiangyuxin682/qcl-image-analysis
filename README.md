@@ -10,6 +10,15 @@ Read these guides in order:
 2. **[User guide](ui/QUICKSTART.md)**: raw CSV input, Sections 1–10, CNR, timelapse, folder comparison, exporting, and reproducing an analysis.
 3. **[Processing reference](ui/README_PROCESSING.md)**: detailed parameters, algorithms, output files, and verification.
 
+## Standalone plots in Section 1
+
+Open **Import data & inspect full spectrum** to use either viewer without loading QCL images.
+
+- [FTIR spectra](ui/README_PROCESSING.md#ftir-spectra) plots a sample reflectance spectrum. Add a reference to compare both curves and calculate absorbance. Switch between cm⁻¹ and µm, inspect points, zoom, and download the current PNG or full absorbance CSV.
+- [Incubator operating data](ui/README_PROCESSING.md#incubator-operating-data) plots a device log with synchronized zoom and independent statistics. Medium temperature smoothing defaults to a 5 s median window and Gaussian σ of 120 s. Statistics use raw readings by default.
+
+Each panel has its own **Clear plots** button. Keep the source files and download results separately before closing the tab. Processing ZIPs exclude both viewers.
+
 ## Cellpose-SAM segmentation
 
 For grayscale time-lapse TIFFs, open the [Segmentation Workbench guide](ui/README_SEGMENTATION.md).

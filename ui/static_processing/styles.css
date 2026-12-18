@@ -26,3 +26,16 @@
 #incubator-plots>p{text-align:center}
 
 .incubator-plot svg{touch-action:pan-y;user-select:none;cursor:crosshair}
+
+.plot-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.plot-panel-heading h3{margin:0}
+#ftir-panel [aria-pressed="true"]{background:var(--green);border-color:var(--green);color:white}
+#ftir-plots{overflow-x:auto}
+#ftir-plots figure{margin:16px 0 0;min-width:530px}
+#ftir-plots figcaption{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 18px;font-size:13px}
+#ftir-plots output{font-variant-numeric:tabular-nums;color:#435b50;margin-left:auto}
+#ftir-plots svg{display:block;width:100%;font:14px Arial,sans-serif;cursor:crosshair;touch-action:pan-y}
+.ftir-ranges{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:0 22px;font-size:13px}
+.ftir-ranges .fields{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:7px;gap:8px}
+#ftir-plots svg{touch-action:none;user-select:none}
+#ftir-feedback{color:#9b4519;font-size:13px}

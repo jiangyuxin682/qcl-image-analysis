@@ -21,6 +21,32 @@ Spectral reference wavenumbers, the gold reference, and spatial background ROIs 
 
 ## 1. Prepare and import data (Section 1)
 
+### Standalone viewers
+
+Open **Import data & inspect full spectrum**. You can use either panel before
+choosing an image folder. If you only need plots, you can stop after downloading
+them. Each **Clear plots** button clears that panel's files and plots so you can
+select the same files again. It leaves the original files and the other panel intact.
+
+**FTIR spectra**
+
+1. Choose **Sample R · TXT**. Each row should contain wavenumber in cm⁻¹ and reflectance, with no header. Add **Reference R₀ · TXT (optional)** in the same units for a combined reflectance plot and a separate absorbance plot. **Remove reference** returns to R alone.
+2. Click **Wavenumber (cm⁻¹)** or **Wavelength (µm)**. Move over either plot to read both plots at the same spectral point.
+3. Enter **Min** and **Max** and click **Apply ranges**, or drag a rectangle inside a plot. X is shared and each Y range is independent. **Reset X and Y ranges** restores the full view.
+4. Use **Download PNG** for the current view or **Download absorbance CSV** for the full overlapping spectrum. See [FTIR file formats and calculations](README_PROCESSING.md#ftir-spectra).
+
+**Incubator operating data**
+
+1. Select **Incubator log · TXT** with a CSV header beginning with `time_s`. Uncheck any channels you want to hide.
+2. **Smooth medium temperature** starts enabled. Adjust **Median window · s** and **Gaussian σ · s** to redraw the curve. **Show raw overlay** adds the original readings. **Reset smoothing defaults** restores 5 s and 120 s.
+3. Drag horizontally to zoom all channels or set **Display start** and **Display end** in hours and click **Apply display range**. **Reset to full recording** restores the time range.
+4. Set **Statistics start** and **Statistics end** separately. The green band marks the interval. Leave **Use smoothed medium temperature for statistics** unchecked for raw statistics. Choose **Download PNG** to save the visible channels and statistics together. See [log format and smoothing](README_PROCESSING.md#incubator-operating-data).
+
+Both viewers keep data in the current tab. Section 10 project ZIPs exclude these
+plots and settings, even when you include the image ROI spectrum.
+
+### Import QCL images
+
 Prepare raw CSVs in a structure like this. These numbers illustrate naming; they are not required bands:
 
 ```text

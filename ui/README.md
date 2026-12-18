@@ -2,6 +2,8 @@
 
 For new analyses, use the current ten-section **Processing Workbench** on port
 8766: [quick start](QUICKSTART.md) · [processing reference](README_PROCESSING.md).
+The [FTIR spectra and Incubator operating data panels](QUICKSTART.md#standalone-viewers)
+are in Section 1 of that workbench.
 This page documents the original `ui/app.py` on port 8765, including its separate
 on-MS/out-MS workflow. Its result ZIPs are not the current reproducible project format.
 

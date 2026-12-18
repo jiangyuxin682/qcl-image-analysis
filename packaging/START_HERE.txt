@@ -8,5 +8,8 @@ Repository: https://github.com/jiangyuxin682/qcl-image-analysis
 Open ui/INSTALLATION.md in the repository for Windows and macOS commands.
 Open ui/QUICKSTART.md for the processing workflow, exports and reproduction.
 
+For FTIR spectra and Incubator operating data, see Standalone viewers in
+ui/QUICKSTART.md. Download their results separately from project ZIPs.
+
 This file is retained as an internal packaging resource. The user guide does
 not require a prebuilt executable or build-kit archive.

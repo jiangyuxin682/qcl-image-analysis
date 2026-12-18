@@ -47,3 +47,37 @@ test('full-range hour conversion preserves a singleton recording',()=>{
   const rows=[{time_s:123,v:37}];
   assert.deepEqual(QCLIncubator.windowPoints(rows,'v',123+1e-12,123-1e-12),[{time_s:123,value:37}]);
 });
+
+const medium='temperatureMedium_C';
+test('medium smoothing removes isolated spikes and preserves raw statistics',()=>{
+  const rows=Array.from({length:80},(_,time_s)=>({time_s,[medium]:time_s===35?42:37}));
+  const filtered=QCLIncubator.smoothMedium(rows);
+  assert.ok(filtered.every(r=>r[medium]===37));
+  assert.equal(statistics(rows,medium,0,79).max,42);
+  assert.equal(statistics(filtered,medium,0,79).max,37);
+  assert.deepEqual(QCLIncubator.windowPoints(filtered,medium,35,35),[{time_s:35,value:37}]);
+});
+test('Gaussian weights use elapsed seconds, sigma 30 s and a 90 s cutoff',()=>{
+  const rows=[0,30,90,91,400].map(time_s=>({time_s,[medium]:time_s===0?30:40}));
+  const filtered=QCLIncubator.smoothMedium(rows,5,30);
+  const expected=40-10/(1+Math.exp(-.5)+Math.exp(-4.5));
+  assert.ok(Math.abs(filtered[0][medium]-expected)<1e-10);
+  assert.deepEqual(filtered.at(-1),rows.at(-1));
+  assert.deepEqual(QCLIncubator.smoothMedium(rows.slice(0,1)),rows.slice(0,1));
+});
+test('centered smoothing preserves a linear trend away from the edges',()=>{
+  const rows=Array.from({length:401},(_,time_s)=>({time_s,[medium]:30+time_s/10}));
+  const filtered=QCLIncubator.smoothMedium(rows);
+  assert.ok(Math.abs(filtered[200][medium]-50)<1e-10);
+});
+test('default smoothing uses a 5 s median and 120 s Gaussian sigma, independently adjustable',()=>{
+  const rows=[0,1,2,3,4,60,120].map(time_s=>({time_s,[medium]:time_s===2?45:time_s>=60?38:35}));
+  const smooth=QCLIncubator.smoothMedium;
+  assert.deepEqual(smooth(rows),smooth(rows,5,120));
+  assert.ok(smooth(rows,1,120)[2][medium]>smooth(rows,5,120)[2][medium]);
+  assert.ok(smooth(rows,5,30)[2][medium]<smooth(rows,5,120)[2][medium]);
+  for(const bad of [0,-1,NaN,Infinity]){
+    assert.throws(()=>smooth(rows,bad,120),RangeError);
+    assert.throws(()=>smooth(rows,5,bad),RangeError);
+  }
+});
