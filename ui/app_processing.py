@@ -59,24 +59,38 @@ from qcl_analysis.fourier import (
     apply_fourier_notch_filter,
     fourier_spectrum,
 )
+from qcl_analysis.gold import (
+    DEFAULT_GOLD_INSET,
+    detect_gold,
+    gold_plan,
+    gold_reference,
+    sides,
+    summarize_gold,
+)
 from qcl_analysis.io import load_qcl_csv
 from qcl_analysis.qc import add_frame_quality_flags, add_reference_quality_flags
 from qcl_analysis.reflectance import get_brightest_pixel_indices
 from qcl_analysis.roi import ROI
 from ui.app import render_data_png
+from ui.colormaps import display_colormap
 from ui.reproduction import (
-    MAX_UPLOAD,
-    export_options,
     AUXILIARY,
-    result_filename,
+    MAX_UPLOAD,
     coordinates,
+    export_options,
     reproduce,
     resolved_parameters,
+    result_filename,
     write_project,
 )
-from ui.uploads import raw_upload, zip_filename, streamed_raw_upload, copy_upload, choose_local_folder
+from ui.uploads import (
+    choose_local_folder,
+    copy_upload,
+    raw_upload,
+    streamed_raw_upload,
+    zip_filename,
+)
 from ui.video_export import encode_video
-from ui.colormaps import display_colormap
 
 
 def display_limits(limits, payload):
@@ -266,6 +280,9 @@ class ProcessingState:
         self.ref = {}
         self.has_gold = None
         self.gold_pixels = {}
+        self.gold_config = {}
+        self.gold_positions = {}
+        self.gold_stats = {}
         self.n_pixels = 0
         self.qc_settings = {}
         self.cnr_scale_policy = "per_image"
@@ -559,45 +576,227 @@ class ProcessingState:
             "qc": selected.drop(columns="path").to_dict(orient="records"),
         }
 
-    def normalize(self, payload, *, saved_pixels=None):
-        """Commit either per-image gold normalization or the unchanged raw path."""
+    def _gold_config(self, payload):
+        options = payload.get("gold_config") or {}
+        method = options.get("method", "global")
+        if method == "global":
+            return {
+                "method": method,
+                "count": integer(payload.get("n_pixels", 100), "Brightest pixels"),
+            }
+        if method not in ("manual", "automatic"):
+            raise ValueError("Unknown gold selection method.")
+        position = options.get("position", "right")
+        mode = options.get("selection", "independent")
+        if mode not in ("independent", "shared"):
+            raise ValueError("Choose independent or shared gold pixels.")
+        band = integer(
+            options.get("reference_band", self.bands[0]), "Gold reference band"
+        )
+        if band not in self.bands:
+            raise ValueError("Choose a configured gold reference band.")
+
+        def rectangles(values):
+            result = {}
+            for side in sides(position):
+                if not values.get(side):
+                    raise ValueError(f"Draw or detect the {side} gold ROI first.")
+                result[side] = asdict(roi_from(values[side]))
+            return result
+
+        overrides = options.get("overrides", {})
+        if not set(overrides) <= set(self.patterns):
+            raise ValueError("Unknown gold override pattern.")
+        config = {
+            "method": method,
+            "position": position,
+            "selection": mode,
+            "weighting": options.get("weighting", "pooled")
+            if position == "both"
+            else "pooled",
+            "statistic": options.get("statistic", "median"),
+            "reference_band": band,
+            "reference_pattern": options.get("reference_pattern", self.patterns[0]),
+            "tracking": options.get("tracking", "fixed"),
+            "max_shift": integer(options.get("max_shift", 20), "Maximum shift"),
+            "margin": integer(options.get("margin", DEFAULT_GOLD_INSET), "Detection margin"),
+            "rois": rectangles(options.get("rois", {})),
+            "overrides": {k: rectangles(v) for k, v in overrides.items()},
+        }
+        if config["statistic"] not in {
+            "mean",
+            "median",
+            "trimmed",
+            "brightest",
+            "percentile",
+            "mad",
+        }:
+            raise ValueError("Unknown gold statistic.")
+        if config["margin"] < 0:
+            raise ValueError("Gold detection margin must be nonnegative.")
+        if config["statistic"] == "brightest":
+            config["count"] = integer(payload.get("n_pixels", 100), "Brightest pixels")
+        for key, default in {"trim": 10, "low": 10, "high": 90, "z": 3.5}.items():
+            config[key] = float(options.get(key, default))
+            if not np.isfinite(config[key]):
+                raise ValueError("Gold statistics parameters must be finite.")
+        return config
+
+    def _gold_sample(self, key, config, plan, saved=None):
+        image = self.raw[key]
+        if config["method"] == "global":
+            count = config["count"]
+            if saved is None:
+                yy, xx, values = get_brightest_pixel_indices(image, count)
+                pixels = np.column_stack((yy, xx))
+            else:
+                pixels = coordinates(saved, image.shape, count)
+                values = image[tuple(pixels.T)]
+            return pixels, {"combined": summarize_gold(values, image.size, "mean")}
+        source = (
+            self.raw[key[0], config["reference_band"]]
+            if config["selection"] == "shared"
+            else None
+        )
+        return gold_reference(
+            image,
+            plan[key[0]]["rois"],
+            config,
+            selection_image=source,
+            saved=coordinates(saved, image.shape) if saved is not None else None,
+        )
+
+    def gold_preview(self, payload):
+        """Non-committing detection, position checks and raw-pixel statistics."""
+        self.require("configured")
+        pattern = payload["pattern"]
+        key = (pattern, integer(payload["wavenumber"], "Wavenumber"))
+        if key not in self.raw:
+            raise ValueError("Choose a configured gold preview image.")
+        if payload.get("detect"):
+            return {
+                "rois": detect_gold(
+                    self.raw[key],
+                    payload["position"],
+                    integer(payload.get("margin", DEFAULT_GOLD_INSET), "Detection margin"),
+                )
+            }
+        if payload.get("committed"):
+            return {
+                "positions": self.gold_positions,
+                "pixels": self.gold_pixels[key],
+                "stats": self.gold_stats[key],
+            }
+        config = self._gold_config(payload)
+        targets = self.patterns if payload.get("check_all") else [pattern]
+        plan = (
+            {} if config["method"] == "global" else gold_plan(self.raw, targets, config)
+        )
+        if plan.get(pattern, {}).get("error"):
+            return {"positions": plan, "error": plan[pattern]["error"]}
+        try:
+            pixels, stats = self._gold_sample(key, config, plan)
+        except ValueError as exc:
+            return {"positions": plan, "error": str(exc)}
+        return {"positions": plan, "pixels": pixels, "stats": stats}
+
+    def normalize(self, payload, *, saved_pixels=None, saved_positions=None):
+        """Commit only after every selected image has a valid reference."""
         self.require("configured")
         has_gold = payload.get("has_gold")
         if not isinstance(has_gold, bool):
             raise ValueError("Specify whether a gold patch reference is available.")
-        selected = self.dataset[self.dataset.pattern.isin(self.patterns) & self.dataset.wavenumber.isin(self.bands)].copy()
-        ref, pixels, signals = {}, {}, []
-        n_pixels = integer(payload.get("n_pixels", 100), "Brightest pixels") if has_gold else 0
-        qc_settings = {}
+        selected = self.dataset[
+            self.dataset.pattern.isin(self.patterns)
+            & self.dataset.wavenumber.isin(self.bands)
+        ].copy()
+        ref, pixels, signals, stats = {}, {}, [], {}
+        config = self._gold_config(payload) if has_gold else {}
+        n_pixels = config.get("count", 0)
+        qc_settings, plan = {}, {}
         if has_gold:
+            if config["method"] != "global":
+                plan = gold_plan(
+                    self.raw, self.patterns, config, committed=saved_positions
+                )
+                errors = [
+                    f"{p}: {item['error']}"
+                    for p, item in plan.items()
+                    if "error" in item
+                ]
+                if errors:
+                    raise ValueError(
+                        "Review gold positions and correct manually. "
+                        + " / ".join(errors)
+                    )
+            counts = []
+            shared = {}
             for row in selected.itertuples(index=False):
                 key = (row.pattern, int(row.wavenumber))
-                if saved_pixels is None:
-                    yy, xx, values = get_brightest_pixel_indices(self.raw[key], n_pixels)
+                if row.pattern in shared and saved_pixels is None:
+                    pixels[key], stats[key] = gold_reference(
+                        self.raw[key],
+                        plan[row.pattern]["rois"],
+                        config,
+                        saved=shared[row.pattern],
+                    )
                 else:
-                    selected_pixels = coordinates(saved_pixels[key], self.raw[key].shape, n_pixels)
-                    yy, xx = selected_pixels.T
-                    values = self.raw[key][yy, xx]
-                gold = float(np.mean(values))
+                    pixels[key], stats[key] = self._gold_sample(
+                        key,
+                        config,
+                        plan,
+                        saved_pixels[key] if saved_pixels is not None else None,
+                    )
+                    if config.get("selection") == "shared":
+                        shared[row.pattern] = pixels[key]
+                gold = stats[key]["combined"]["signal"]
                 if not np.isfinite(gold) or gold <= 0:
-                    raise ValueError("Gold-reference signal must be finite and positive.")
+                    raise ValueError(
+                        "Gold-reference signal must be finite and positive."
+                    )
                 ref[key] = self.raw[key] / gold
-                pixels[key] = np.column_stack((yy, xx))
                 signals.append(gold)
+                counts.append(len(pixels[key]))
+            if (
+                saved_pixels is not None
+                and config.get("selection") == "shared"
+                and any(
+                    not np.array_equal(xy, pixels[p, config["reference_band"]])
+                    for (p, _), xy in pixels.items()
+                )
+            ):
+                raise ValueError("Saved shared gold pixels differ across bands.")
             selected["i_goldref"] = signals
-            selected["gold_reference_n_pixels"] = n_pixels
-            qc_settings = {"robust_z_threshold": float(payload.get("robust_z_threshold", 5)),
-                           "min_relative_deviation": float(payload.get("relative_threshold", .1))}
+            selected["gold_reference_n_pixels"] = counts
+            if plan:
+                for side in sides(config["position"]):
+                    selected[f"gold_{side}"] = [
+                        item[side]["signal"] for item in stats.values()
+                    ]
+            qc_settings = {
+                "robust_z_threshold": float(payload.get("robust_z_threshold", 5)),
+                "min_relative_deviation": float(payload.get("relative_threshold", 0.1)),
+            }
             selected = add_reference_quality_flags(selected, **qc_settings)
-            selected = add_frame_quality_flags(selected, expected_wavenumbers=set(self.bands))
+            selected = add_frame_quality_flags(
+                selected, expected_wavenumbers=set(self.bands)
+            )
         else:
             selected["i_goldref"] = np.nan
             selected["gold_reference_n_pixels"] = 0
             selected["reference_valid"] = None
-            selected["frame_valid"] = selected.pattern.map({
-                p: all(np.isfinite(a).all() for (pattern, _), a in self.raw.items() if pattern == p)
-                for p in self.patterns})
+            selected["frame_valid"] = selected.pattern.map(
+                {
+                    p: all(
+                        np.isfinite(a).all()
+                        for (pattern, _), a in self.raw.items()
+                        if pattern == p
+                    )
+                    for p in self.patterns
+                }
+            )
         selected["reflectance_calculated"] = has_gold
+        self.gold_config, self.gold_positions, self.gold_stats = config, plan, stats
         self.ref, self.gold_pixels, self.has_gold = ref, pixels, has_gold
         self.n_pixels, self.qc, self.qc_settings = n_pixels, selected, qc_settings
         self.on_roi, self.on_rois, self.drift, self.crops = None, {}, {}, {}
@@ -605,7 +804,10 @@ class ProcessingState:
         self.last_video = None
         self.stage = "referenced"
         self.version += 1
-        return {**self.status(), "qc": selected.drop(columns="path").to_dict(orient="records")}
+        return {
+            **self.status(),
+            "qc": selected.drop(columns="path").to_dict(orient="records"),
+        }
 
     def signal_trends(self, payload):
         """Read actual reference levels and finite-pixel medians, without display clipping."""
@@ -646,17 +848,53 @@ class ProcessingState:
         drift = payload.get("drift", {})
         rois = {pattern: roi for pattern in self.patterns}
         records = []
-        if drift.get("enabled", False):
+        edits = drift.get("overrides", {})
+        if not set(edits) <= set(self.patterns):
+            raise ValueError("Unknown MS override pattern.")
+        if drift.get("reuse_gold"):
+            if not self.gold_positions or self.gold_config.get("tracking") == "fixed":
+                raise ValueError(
+                    "Calculate tracked or per-pattern gold positions first."
+                )
+            origin = self.gold_positions[drift["reference_pattern"]]["dx"]
+            records = [
+                {"pattern": p, "dx": self.gold_positions[p]["dx"] - origin, "dy": 0}
+                for p in self.patterns
+            ]
+        elif drift.get("enabled", False):
             if not self.has_gold:
                 raise ValueError("Gold drift tracking requires a gold patch reference.")
             pattern = drift["reference_pattern"]
             wn = integer(drift["wavenumber"], "Drift reference wavenumber")
             if pattern not in self.patterns or wn not in self.bands:
-                raise ValueError("Choose a configured drift reference pattern and band.")
+                raise ValueError(
+                    "Choose a configured drift reference pattern and band."
+                )
             rois, records = gold_drift_rois(
-                {p: images[(p, wn)] for p in self.patterns}, pattern, roi,
-                drift.get("side", "both"), integer(drift.get("max_shift", 20), "Maximum drift")
+                {p: images[(p, wn)] for p in self.patterns},
+                pattern,
+                roi,
+                drift.get("side", "both"),
+                integer(drift.get("max_shift", 20), "Maximum drift"),
+                manual_fallbacks=edits,
             )
+        if edits or records:
+            if not records:
+                records = [{"pattern": p, "dx": 0, "dy": 0} for p in self.patterns]
+            for record in records:
+                p = record["pattern"]
+                suggested = record["dx"]
+                override = edits.get(p, {})
+                dx = integer(override.get("dx", suggested), "MS X displacement")
+                dy = integer(override.get("dy", 0), "MS Y displacement")
+                record.update(suggested_dx=suggested, dx=dx, dy=dy, manual=p in edits)
+                try:
+                    rois[p] = ROI(
+                        roi.x_min + dx, roi.x_max + dx, roi.y_min + dy, roi.y_max + dy
+                    )
+                    crop_image(images[p, self.bands[0]], rois[p], copy=False)
+                except ValueError as exc:
+                    raise ValueError(f"{p}: adjust the MS displacement. {exc}") from exc
         for key, image in images.items():
             crop_image(image, rois[key[0]], copy=False)
         return {"rois": {p: asdict(r) for p, r in rois.items()}, "records": records}
@@ -1247,9 +1485,9 @@ class ProcessingState:
             array = self.ref[key]
         elif kind == "full_raw":
             array = self.raw[key]
-            if self.has_gold and key in self.gold_pixels:
+            if self.has_gold and key in self.gold_pixels and payload.get("gold_overlay") != "false":
                 extra["gold_pixels"] = self.gold_pixels[key].tolist()
-                extra["i_goldref"] = float(array[self.gold_pixels[key][:, 0], self.gold_pixels[key][:, 1]].mean())
+                extra["i_goldref"] = self.gold_stats[key]["combined"]["signal"]
         elif kind == "spectrum":
             self.require("cropped")
             spectrum, fy, fx = fourier_spectrum(
@@ -1483,7 +1721,9 @@ class ProcessingState:
         saved = self._applied_configuration
         meta = saved['configuration']
         return {**self.restored_state(), 'applied_settings': True,
-                'has_gold': meta['has_gold_patch_reference'], 'n_pixels': meta['n_reference_pixels'],
+                'has_gold': meta['has_gold_patch_reference'], 'n_pixels': meta['n_reference_pixels'] or 0,
+                'gold_config': {k:v for k,v in meta.get("gold_config",{}).items()
+                                if k not in ("rois","overrides","reference_pattern")},
                 'qc_settings': meta['qc_settings'], 'parameters': saved['processing'],
                 'r0_selection': {k: v for k, v in meta['cell_free_selection'].items() if k in ('method', 'count')},
                 'discovery': self.discovery_state()}
@@ -1492,6 +1732,7 @@ class ProcessingState:
         return {**self.status(), "path": str(self.path), "qc": self.qc.drop(columns="path").to_dict(orient="records"),
                 "r0": self.r0_records, "cnr": self.cnr_records, "cnr_rois": self.cnr_rois,
                 "parameters": self.parameters, "n_pixels": self.n_pixels, "qc_settings": self.qc_settings,
+                "gold_config": self.gold_config, "gold_positions": self.gold_positions,
                 "drift": self.drift, "on_rois": {p: asdict(r) for p, r in self.on_rois.items()},
                 "report": self.reproduction_report, "spectrum": self.spectrum_project,
                 "discovery": self.discovery_state()}
@@ -1504,13 +1745,18 @@ class ProcessingState:
             "source": str(self.path),
             "has_gold_patch_reference": self.has_gold,
             "processing_basis": "reflectance" if self.has_gold else "raw_intensity",
-            "normalization_formula": "R = I_raw / mean(brightest N raw pixels per image)" if self.has_gold else None,
+            "normalization_formula": ("R = I_raw / I_gold; see gold_config and gold_statistics"
+                                      if self.gold_positions else "R = I_raw / mean(brightest N raw pixels per image)" if self.has_gold else None),
+            "gold_config": self.gold_config,
+            "gold_positions": self.gold_positions,
+            "gold_statistics": [{"pattern":p,"wavenumber":w,**stats} for (p,w),stats in self.gold_stats.items()],
             "absorbance_formula": "-log10(corrected signal / mean(analyte-free corrected signal))",
             "centers_and_references": self.mapping,
             "baseline_enabled": self.baseline_enabled,
             "patterns": self.patterns,
             "processed_wavenumbers": self.bands,
-            "n_reference_pixels": self.n_pixels,
+            "n_reference_pixels": self.n_pixels if not self.gold_positions or self.n_pixels else None,
+            "gold_pixel_count_policy": "See gold_statistics per image for actual selected counts. N applies only to brightest-N selection." if self.has_gold else None,
             "on_ms_roi": asdict(self.on_roi),
             "on_ms_rois_by_pattern": {p: asdict(r) for p, r in self.on_rois.items()},
             "drift_correction": self.drift,
@@ -1542,6 +1788,10 @@ class ProcessingState:
                 "metadata.json",
                 json.dumps(clean_json(metadata), indent=2, allow_nan=False),
             )
+            if options["tables"] and self.gold_stats:
+                rows = [{"pattern":p,"wavenumber":w,"region":side,**values}
+                        for (p,w),stats in self.gold_stats.items() for side,values in stats.items()]
+                z.writestr("gold_statistics.csv",pd.DataFrame(rows).to_csv(index=False))
             if options["tables"]:
                 z.writestr("quality_control.csv", self.qc.to_csv(index=False))
             if options["tables"]:
@@ -1682,6 +1932,8 @@ class ComparisonSession:
                 result.append({"id": dataset_id, "name": self.names[dataset_id],
                     **dataset.status(), "parameters": dataset.parameters,
                     "n_pixels": getattr(dataset, "n_pixels", None),
+                    "gold_config": {k:v for k,v in dataset.gold_config.items()
+                                    if k not in ("rois","overrides","reference_pattern","reference_band")},
                     "qc_settings": getattr(dataset, "qc_settings", {}),
                     "cnr": dataset.cnr_records, "cnr_rois": dataset.cnr_rois})
         return result
@@ -1724,6 +1976,7 @@ class Handler(BaseHTTPRequestHandler):
         assets = {
             "/": ("index.html", "text/html; charset=utf-8"),
             "/lifecycle.js": ("lifecycle.js", "text/javascript; charset=utf-8"),
+            "/gold.js": ("gold.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/styles.css": ("styles.css", "text/css; charset=utf-8"),
             "/compare": ("compare.html", "text/html; charset=utf-8"),
@@ -1867,6 +2120,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/roi-spectrum-sg": session.smooth_roi_spectrum,
                 "/api/roi-spectrum-filter": session.filter_roi_spectrum,
                 "/api/configure": session.configure,
+                "/api/gold-preview": session.gold_preview,
                 "/api/normalize": session.normalize,
                 "/api/crop": session.crop,
                 "/api/crop-preview": session.crop_plan,

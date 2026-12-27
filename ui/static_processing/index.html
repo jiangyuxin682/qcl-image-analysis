@@ -102,15 +102,70 @@
 <div class="columns"><div id="section2-band-slot"><div id="spectral-band-editor" class="card"><h3>Center wavenumbers</h3><div id="center-options" class="chips"></div><div id="reference-mapping"></div><div class="callout" id="involved-bands">Select centers and reference bands.</div></div></div>
 <div class="card"><h3>Patterns to process</h3><button id="select-complete" class="secondary">Select all complete patterns</button><button id="unselect-patterns" class="secondary">Unselect all</button><div class="toolbar pattern-range"><label>Start pattern index<input id="pattern-start" type="number" min="0" step="1" placeholder="0"></label><label>End pattern index<input id="pattern-end" type="number" min="0" step="1" placeholder="100"></label><button id="select-pattern-range" class="secondary">Select range</button></div><p class="hint">Range includes both endpoints and replaces the current selection. Missing or incomplete patterns are skipped. You can adjust individual checkboxes afterwards.</p><div id="pattern-options" class="scroll"></div><p class="hint">Patterns missing required bands cannot be selected.</p><div id="gold-settings" class="fields"><label>Brightest reference pixels<input id="reference-pixels" type="number" value="100" min="1"></label><label>QC robust-z threshold<input id="qc-z" type="number" value="5" step="0.1"></label><label>QC minimum relative deviation<input id="qc-deviation" type="number" value="0.1" step="0.01"></label></div></div></div>
 <button id="configure" class="primary">Confirm centers, references and patterns →</button></section>
-<section data-step="3" hidden><div class="intro"><span>03 · NORMALIZATION</span><h2>Calculate reflectance</h2><p>Do your raw images contain a gold patch reference?</p></div>
-<div class="card"><label>Gold patch reference<select id="has-gold"><option value="">Choose an option</option><option value="yes">Yes · calculate relative reflectance</option><option value="no">No · skip reflectance and use raw intensity</option></select></label>
-<div id="gold-options" hidden><p>For each full raw image, the N brightest pixels are averaged as I<sub>gold</sub>. Relative reflectance = I<sub>raw</sub> / I<sub>gold</sub>. The program selects by intensity; it does not identify gold automatically. Review the marked pixels to confirm they belong to the gold patch.</p><div id="gold-settings-slot"></div></div>
-<p class="hint">Without a gold reference, raw intensity passes directly to on-MS cropping, Fourier and flat-field correction. Absorbance is then −log₁₀(corrected raw intensity / analyte-free corrected raw intensity).</p>
-<button id="normalize" class="primary" disabled>Calculate reflectance</button><button class="secondary" data-go="4">Continue to select on-MS region →</button></div>
-<p id="normalization-status" role="status"></p><div id="normalization-preview" class="columns"></div>
-<div id="gold-trends" class="card" hidden><h3 id="gold-trend-title">I<sub>goldref</sub> vs. pattern</h3><p class="hint">Uses the selected Preview wavenumber and every selected pattern, including QC-flagged patterns. Values are the full-image gold-pixel means actually used for normalization.</p><canvas id="gold-trend-chart" class="chart" role="img" aria-label="Gold reference intensity versus pattern"></canvas><details><summary>Reference values</summary><div id="gold-trend-table" class="table-wrap"></div></details></div></section>
+<section data-step="3" hidden>
+<div class="intro"><span>03 · NORMALIZATION</span><h2>Gold reference and reflectance</h2>
+<p>Each image is divided by its own raw gold signal. Without gold, processing uses raw intensity.</p></div>
+<div class="gold-layout">
+<div class="card" id="gold-controls">
+<label>Gold patch reference<select id="has-gold"><option value="">Choose an option</option><option value="yes">Yes · calculate relative reflectance</option><option value="no">No · use raw intensity</option></select></label>
+<div id="gold-options" hidden>
+<label>Selection method<select id="gold-method"><option value="manual">Manual gold ROI</option><option value="automatic">Automatic gold detection</option><option value="global">Global brightest N · legacy</option></select></label>
+<div id="gold-regions">
+<div class="fields">
+<label>Gold position<select id="gold-position"><option value="right">Right</option><option value="left">Left</option><option value="both">Both</option></select></label>
+<label>Combine sides<select id="gold-weighting"><option value="pooled">Pooled pixels</option><option value="equal">Equal ROI weights</option></select></label>
+<label>Statistic<select id="gold-statistic"><option value="median">Median</option><option value="mean">Mean</option><option value="trimmed">Trimmed mean</option><option value="brightest">Brightest N</option><option value="percentile">Percentile range mean</option><option value="mad">MAD rejection</option></select></label>
+<label>Trim per tail (%)<input id="gold-trim" type="number" min="0" max="49.99" value="10" step="any"></label>
+<label>Robust |z| limit<input id="gold-z" type="number" min="0" value="3.5" step="any"></label>
+<label>Lower percentile<input id="gold-low" type="number" min="0" max="100" value="10" step="any"></label>
+<label>Upper percentile<input id="gold-high" type="number" min="0" max="100" value="90" step="any"></label>
+<label>Pixel selection<select id="gold-selection"><option value="independent">Independent</option><option value="shared">Shared across bands</option></select></label>
+<label>ROI tracking<select id="gold-tracking"><option value="fixed">Fixed ROI</option><option value="auto">Automatic X</option><option value="manual">Manual per pattern</option></select></label>
+<label>Reference pattern<select id="gold-pattern"></select></label>
+<label>Reference band (cm⁻¹)<select id="gold-band"></select></label>
+<label>Max X shift (px)<input id="gold-max" type="number" min="1" value="20"></label>
+<label>Detection inset (px)<input id="gold-margin" type="number" min="0" value="3"></label>
+</div>
+<p class="hint" id="gold-mode-hint"></p>
+<div class="toolbar"><button class="secondary" id="detect-gold">Detect gold</button><button class="secondary" id="reset-gold">Reset ROI</button>
+<button class="secondary" id="check-gold">Check all positions</button></div>
+<div id="gold-plan" class="table-wrap"></div>
+</div>
+<div id="gold-settings-slot"></div>
+</div>
+<button id="normalize" class="primary" disabled>Calculate reflectance</button>
+<button class="secondary" data-go="4">Continue to on-MS region →</button>
+<p id="normalization-status" role="status"></p>
+</div>
+<div class="card">
+<div id="gold-editor" hidden>
+<div class="toolbar">
+<label>Draw / edit<select id="gold-active"><option value="left">Left</option><option value="right">Right</option></select></label>
+<label class="check"><input type="checkbox" id="show-gold-roi" checked>Gold ROI</label>
+<label class="check"><input type="checkbox" id="show-gold-pixels" checked>Selected pixels</label>
+</div>
+<p class="hint" id="gold-edit-hint"></p>
+<div id="gold-coordinates" class="fields"></div>
+</div>
+<div id="normalization-preview"></div>
+<div id="gold-live" hidden><h3>Live statistics</h3><p role="status" id="gold-message"></p>
+<div class="table-wrap" id="gold-stats"></div><p class="hint">Statistics use selected raw pixels. SD uses N − 1. Combined signal follows the chosen weighting.</p></div>
+<div id="reflectance-preview"></div>
+</div></div>
+<div id="gold-trends" hidden>
+<div class="card"><h3 id="gold-trend-title">Gold signal vs. pattern</h3>
+<p class="hint" id="gold-legend"></p><canvas id="gold-trend-chart" class="chart" role="img" aria-label="Gold signal versus pattern"></canvas>
+<details><summary>Reference values</summary><div id="gold-trend-table" class="table-wrap"></div></details></div>
+<div class="card"><h3 id="gold-band-title">Gold signal vs. wavenumber</h3><canvas id="gold-band-chart" class="chart" role="img" aria-label="Gold signal versus wavenumber"></canvas>
+<details><summary>Reference values</summary><div id="gold-band-table" class="table-wrap"></div></details></div></div>
+</section>
 <section data-step="4" hidden><div class="intro"><span>04 · SHARED SPATIAL REGION</span><h2>Select the on-MS region</h2><p>Draw a reference ROI. Optional gold tracking shifts its X position for each pattern; all bands within a pattern share its crop. The crop uses the raw or reflectance input confirmed in Calculate reflectance.</p></div>
-<div class="columns"><div class="card"><div class="toolbar"><h3>Full-image preview</h3><select id="raw-view"><option value="full_reflectance">Reflectance</option><option value="full_raw">Raw · mark brightest pixels</option></select></div><div id="crop-preview"></div></div><div class="card"><h3>on-MS coordinates</h3><p class="hint">Drag a rectangle on the left image; the upper bounds are excluded from the ROI.</p><div id="on-coordinates" class="coordinates"></div><label class="check"><input id="drift-enabled" type="checkbox">Enable X drift correction using gold</label><p class="hint">Draw the ROI on your reference pattern and band. Y and crop size stay fixed. The same band tracks gold across patterns.</p><label>Gold anchor<select id="drift-side"><option value="both">Both sides</option><option value="left">Left gold</option><option value="right">Right gold</option></select></label><label>Maximum X drift · pixels<input id="drift-max" type="number" min="1" value="20"></label><p id="drift-reference" class="hint"></p><button id="preview-drift" class="secondary">Preview crop positions</button><div id="drift-table" class="table-wrap"></div><button id="confirm-crop" class="primary">Confirm crop →</button><div class="callout">Preview crop positions, then change the preview pattern to inspect the adjusted box before confirming.</div></div></div>
+<div class="columns"><div class="card"><div class="toolbar"><h3>Full-image preview</h3><select id="raw-view"><option value="full_reflectance">Reflectance</option><option value="full_raw">Raw · selected gold pixels</option></select></div><div id="crop-preview"></div></div><div class="card"><h3>on-MS coordinates</h3><p class="hint">Drag a rectangle on the left image; the upper bounds are excluded from the ROI.</p><div id="on-coordinates" class="coordinates"></div><label class="check"><input id="reuse-gold" type="checkbox">Use Section 3 gold shifts as suggestions</label>
+<label class="check"><input id="drift-enabled" type="checkbox">Track gold independently in X</label><p class="hint">Draw the ROI on your reference pattern and band. Automatic shifts affect X only. Redrawing the base rectangle clears manual shifts.</p><label>Gold anchor<select id="drift-side"><option value="both">Both sides</option><option value="left">Left gold</option><option value="right">Right gold</option></select></label><label>Maximum X drift · pixels<input id="drift-max" type="number" min="1" value="20"></label><p id="drift-reference" class="hint"></p><button id="preview-drift" class="secondary">Preview crop positions</button><h3 id="ms-current">Adjust current pattern</h3>
+<p class="hint" id="ms-suggestion">Enter offsets from the base rectangle. Crop size stays fixed.</p>
+<div class="fields"><label>X offset (px)<input type="number" id="ms-dx" value="0"></label><label>Y offset (px)<input type="number" id="ms-dy" value="0"></label></div>
+<button id="reset-ms" class="secondary">Reset to suggested position</button>
+<div id="drift-table" class="table-wrap"></div><button id="confirm-crop" class="primary">Confirm crop →</button><div class="callout">Preview crop positions, then change the preview pattern to inspect the adjusted box before confirming.</div></div></div>
 <details id="gold-qc" class="card"><summary>Reference signals and QC (selected patterns / bands)</summary><canvas id="qc-chart" class="chart"></canvas><div id="qc-table" class="table-wrap"></div></details></section>
 <section data-step="5" hidden><div class="intro"><span>05 · IMAGE PROCESSING</span><h2>Fourier filtering and rolling-ball correction</h2><p id="processing-basis">Processing input is selected in Calculate reflectance.</p></div>
 <div class="columns"><div class="card"><h3>Fourier filtering</h3><label class="check"><input id="fourier-enabled" type="checkbox">Enable Fourier filtering</label><label>Filter mode<select id="filter-mode"><option value="notch">Gaussian notch · select spectrum peaks</option><option value="combined">Gaussian notch + elliptical Gaussian low-pass</option><option value="lowpass">Elliptical Gaussian low-pass</option><option value="none">No Fourier filtering</option></select></label>
@@ -143,4 +198,4 @@
 <section data-step="10" hidden><div class="intro"><span>10 · EXPORT RESULTS</span><h2>Export results</h2><p>Download the processed results for this dataset. Creating a timelapse is optional.</p></div>
 <div id="reproduction-report" class="card" hidden><h3>Reproduction verification</h3><p id="reproduction-summary"></p><p id="reproduction-environment" class="hint"></p><button id="download-reproduction-report" class="secondary">Download verification report</button><details><summary>Numerical checks</summary><div id="reproduction-checks" class="table-wrap"></div></details></div><div class="card export"><div><h3>Export reproducible project</h3><p>Choose the content to export. Reproduction settings are always included; raw images and result CSVs are optional. Import this ZIP in Section 1 to reproduce Sections 2–8.</p><div id="project-export-options"></div><label>ZIP file name<input id="export-zip-name" type="text" value="qcl-processing" maxlength="160" placeholder="qcl-processing" spellcheck="false"></label><p class="hint">The .zip extension is added automatically.</p></div><a id="download" href="/api/export" class="primary">Download project ZIP ↓</a></div></section>
 <footer>QCL Processing · Local session · All heatmaps use inferno</footer>
-</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/ftir.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>
+</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/gold.js"></script><script src="/ftir.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>

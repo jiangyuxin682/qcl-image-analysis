@@ -399,8 +399,10 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
                                    delimiter=',', skiprows=1, ndmin=2)
         qc = meta['qc_settings']
         state.normalize({'has_gold': meta['has_gold_patch_reference'], 'n_pixels': meta['n_reference_pixels'],
+                         'gold_config': meta.get('gold_config'),
                          'robust_z_threshold': qc.get('robust_z_threshold', 5),
-                         'relative_threshold': qc.get('min_relative_deviation', .1)}, saved_pixels=gold)
+                         'relative_threshold': qc.get('min_relative_deviation', .1)}, saved_pixels=gold,
+                        saved_positions=meta.get("gold_positions"))
         # Use the committed crop positions; do not rerun a potentially changed tracker.
         progress(status='Restoring committed crops', completed=2, total=7)
         state.on_roi = roi_from(meta['on_ms_roi'])
@@ -443,6 +445,10 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
                     raise ValueError(f'Missing result array: {candidates[0]}')
                 expected = np.loadtxt(io.BytesIO(archive.read(name)), delimiter=',', ndmin=2)
                 checks.append(compare_array(name, array, expected))
+        if "gold_statistics" in meta:
+            checks += compare_records("Gold", clean_json([
+                {"pattern":p,"wavenumber":w,**stats} for (p,w),stats in state.gold_stats.items()
+            ]), meta["gold_statistics"])
         checks += compare_records('CNR', clean_json(state.cnr_records), cnr)
         checks += compare_records('R0', clean_json(state.r0_records), meta['r0'])
         checks += compare_records('flat_reference_levels',

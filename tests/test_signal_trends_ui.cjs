@@ -6,7 +6,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../ui/static_p
 function setup(){
   const nodes=new Map(),plots=[],tables=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='#preview-band'?'1658':'median_crop',hidden:false,textContent:'',replaceChildren(){}});return nodes.get(id)};
-  const c={$,scientificLabel:(node,text)=>{node.textContent=text;return node;},state:{step:6,maxStep:7,viewEpoch:1,hasGold:true,normalizationDirty:false},URLSearchParams,window:{addEventListener(){}},setTimeout,clearTimeout,table:(node,rows)=>tables.push(rows)};
+  const c={$,goldUI:{trends:()=>plots.push('gold')},scientificLabel:(node,text)=>{node.textContent=text;return node;},state:{step:6,maxStep:7,viewEpoch:1,hasGold:true,normalizationDirty:false},URLSearchParams,window:{addEventListener(){}},setTimeout,clearTimeout,table:(node,rows)=>tables.push(rows)};
   vm.createContext(c);
   vm.runInContext(source.slice(source.indexOf('let signalTrendData='),source.indexOf('function activeStages(')),c);
   c.trendPlot=(...args)=>plots.push(args);
@@ -31,8 +31,8 @@ test('an upstream edit discards a pending trend response',async()=>{
   resolve(data);await pending;assert.equal(plots.length,count);
 });
 test('gold chart is shown only for committed normalization; no-gold labels use intensity',async()=>{
-  const {c,$}=setup();c.api=async()=>data;c.state.step=3;
-  await c.refreshSignalTrends();assert.equal($('#gold-trends').hidden,false);
+  const {c,$,plots}=setup();c.api=async()=>data;c.state.step=3;c.state.qc=data.records;
+  await c.refreshSignalTrends();assert.equal($('#gold-trends').hidden,false);assert.equal(plots.at(-1),'gold');
   c.state.normalizationDirty=true;await c.refreshSignalTrends();assert.equal($('#gold-trends').hidden,true);
   c.state.normalizationDirty=false;c.state.hasGold=false;c.state.step=6;
   c.api=async()=>({...data,has_gold:false});await c.refreshSignalTrends();

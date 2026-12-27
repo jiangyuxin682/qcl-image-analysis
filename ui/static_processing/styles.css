@@ -39,3 +39,17 @@
 .ftir-ranges .fields{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:7px;gap:8px}
 #ftir-plots svg{touch-action:none;user-select:none}
 #ftir-feedback{color:#9b4519;font-size:13px}
+
+/* Gold normalization */
+.gold-layout{display:grid;grid-template-columns:minmax(320px, .85fr) minmax(0,1.45fr);gap:20px;align-items:start}
+.gold-layout .card{min-width:0}
+#gold-controls .fields{margin:12px 0}
+#gold-controls select{min-width:0;max-width:100%}
+#gold-coordinates{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0}
+#gold-plan{max-height:210px}
+#gold-message,#normalization-status,#ms-suggestion{font-size:13px;line-height:1.55}
+#gold-message.error,#ms-suggestion.error{color:#a03418}
+#gold-stats tr:last-child{font-weight:700;background:#ecf6f1}
+#gold-live{margin-top:18px}
+#gold-legend span{font-weight:600;margin-right:20px}
+@media(max-width:1050px){.gold-layout{grid-template-columns:1fr}}

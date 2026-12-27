@@ -167,7 +167,7 @@ $('#select-pattern-range').onclick=()=>{
 };
 $('#unselect-patterns').onclick=()=>{$$('input[data-pattern]').forEach(n=>n.checked=false);invalidateFrom(3);notify('All patterns unselected.');};
 $('#select-complete').onclick=()=>{$$('input[data-pattern]').forEach(n=>n.checked=!n.disabled);invalidateFrom(3)};
-$('#configure').onclick=()=>busy($('#configure'),async()=>{const d=await api('/api/configure',{mapping:state.mapping,baseline_enabled:state.baseline_enabled,patterns:$$('input[data-pattern]:checked').map(n=>n.value)});Object.assign(state,{mapping:d.mapping,baseline_enabled:d.baseline_enabled,patterns:d.patterns,bands:d.bands,qc:d.qc,version:d.version,hasGold:null,normalizationDirty:true,cnr:[],cnrDirty:true,r0:[]});state.rois={on:null,r0:null,background:null,target:null};driftReference=null;driftROIs=null;updatePreview();unlock(3);const frames=d.qc.map(r=>r.frame);$('#time-start').value=Math.min(...frames);$('#time-end').value=Math.max(...frames);$('#session-status').textContent=`${d.patterns.length} patterns · ${d.bands.length} wavenumber`;notify('Spectral configuration confirmed. Choose whether a gold patch reference is available.');go(3)});
+$('#configure').onclick=()=>busy($('#configure'),async()=>{const d=await api('/api/configure',{mapping:state.mapping,baseline_enabled:state.baseline_enabled,patterns:$$('input[data-pattern]:checked').map(n=>n.value)});Object.assign(state,{mapping:d.mapping,baseline_enabled:d.baseline_enabled,patterns:d.patterns,bands:d.bands,qc:d.qc,version:d.version,hasGold:null,normalizationDirty:true,cnr:[],cnrDirty:true,r0:[]});state.rois={on:null,r0:null,background:null,target:null};driftReference=null;driftROIs=null;updatePreview();goldUI.reset();unlock(3);const frames=d.qc.map(r=>r.frame);$('#time-start').value=Math.min(...frames);$('#time-end').value=Math.max(...frames);$('#session-status').textContent=`${d.patterns.length} patterns · ${d.bands.length} wavenumber`;notify('Spectral configuration confirmed. Choose whether a gold patch reference is available.');go(3)});
 
 let signalTrendData=null,signalTrendRevision=0;
 function clearSignalTrends(n){
@@ -185,6 +185,10 @@ async function refreshSignalTrends(epoch=state.viewEpoch){
   $('#gold-trends').hidden=true;
   if(![3,6].includes(step)||state.normalizationDirty)return;
   if(step===3&&!state.hasGold)return;
+  if(step===3){
+    signalTrendData={has_gold:true,wavenumber:+$('#preview-band').value};
+    renderSignalTrends();return;
+  }
   const data=await api('/api/signal-trends?'+new URLSearchParams({wavenumber:$('#preview-band').value}));
   if(revision!==signalTrendRevision||epoch!==state.viewEpoch||step!==state.step)return;
   signalTrendData=data;renderSignalTrends();
@@ -194,8 +198,7 @@ function renderSignalTrends(){
   const suffix=` · ${d.wavenumber} cm⁻¹`,reference=d.has_gold?'R₀':'I_bg',signal=d.has_gold?'R':'I';
   if(state.step===3&&!state.normalizationDirty&&d.has_gold){
     $('#gold-trends').hidden=false;scientificLabel($('#gold-trend-title'),'I_goldref vs. pattern'+suffix);
-    trendPlot($('#gold-trend-chart'),d.records,'i_goldref','I_goldref');
-    table($('#gold-trend-table'),d.records.map(r=>({pattern:r.pattern,I_goldref:r.i_goldref})),['pattern','I_goldref']);
+    goldUI.trends();
   }
   if(state.step===6){
     const committed=state.maxStep>=7,key=$('#median-trend-stage').value;
@@ -208,13 +211,13 @@ function renderSignalTrends(){
     table($('#reference-trend-table'),rows,['pattern',reference,'median '+signal]);
   }
 }
-function trendPlot(canvas,records,key,ylabel,empty='No finite signal values are available.'){
+function trendPlot(canvas,records,key,ylabel,empty='No finite signal values are available.',series=[[key,'#157e69']],axis='Pattern index'){
   const ctx=canvas.getContext('2d'),ratio=globalThis.devicePixelRatio||1,w=canvas.clientWidth||600,h=280;
   canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);ctx.scale(ratio,ratio);ctx.clearRect(0,0,w,h);ctx.font='11px sans-serif';
   const valid=records.filter(r=>Number.isFinite(r.frame)&&Number.isFinite(r[key]));
   if(!valid.length){ctx.fillStyle='#687a72';ctx.fillText(empty,12,38);canvas.title=empty;return;}
   const p={l:85,r:24,t:35,b:50},pw=Math.max(1,w-p.l-p.r),ph=h-p.t-p.b;
-  const xs=records.map(r=>r.frame).filter(Number.isFinite),ys=valid.map(r=>r[key]);
+  const xs=records.map(r=>r.frame).filter(Number.isFinite),ys=series.flatMap(([k])=>valid.map(r=>r[k]).filter(Number.isFinite));
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
   const pad=(ymax-ymin)*.08||Math.abs(ymin)*.05||1,lo=ymin-pad,hi=ymax+pad;
   const x=v=>p.l+(xmax===xmin?.5:(v-xmin)/(xmax-xmin))*pw,y=v=>p.t+(hi-v)/(hi-lo)*ph;
@@ -227,12 +230,14 @@ function trendPlot(canvas,records,key,ylabel,empty='No finite signal values are 
   ctx.textAlign='center';
   const ticks=[...new Set(Array.from({length:Math.min(5,xs.length)},(_,i)=>xs[Math.round(i*(xs.length-1)/Math.max(1,Math.min(5,xs.length)-1))]))];
   for(const value of ticks){ctx.fillText(String(value),x(value),h-p.b+20);}
-  ctx.fillText('Pattern index',p.l+pw/2,h-7);
-  ctx.strokeStyle='#157e69';ctx.lineWidth=1.8;ctx.beginPath();let connected=false;
-  for(const r of records){if(!Number.isFinite(r[key])){connected=false;continue;}if(connected)ctx.lineTo(x(r.frame),y(r[key]));else ctx.moveTo(x(r.frame),y(r[key]));connected=true;}
-  ctx.stroke();ctx.fillStyle='#157e69';
-  for(const r of valid){ctx.beginPath();ctx.arc(x(r.frame),y(r[key]),3,0,Math.PI*2);ctx.fill();}
-  canvas.title=`${ylabel} vs. pattern; exact values are listed below.`;
+  ctx.fillText(axis,p.l+pw/2,h-7);
+  for(const [field,color] of series){
+  ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.beginPath();let connected=false;
+  for(const r of records){if(!Number.isFinite(r[field])){connected=false;continue;}if(connected)ctx.lineTo(x(r.frame),y(r[field]));else ctx.moveTo(x(r.frame),y(r[field]));connected=true;}
+  ctx.stroke();ctx.fillStyle=color;
+  for(const r of valid){if(!Number.isFinite(r[field]))continue;ctx.beginPath();ctx.arc(x(r.frame),y(r[field]),3,0,Math.PI*2);ctx.fill();}
+  }
+  canvas.title=`${ylabel} vs. ${axis}; exact values are listed below.`;
 }
 $('#median-trend-stage').onchange=renderSignalTrends;
 let trendResizeTimer;
@@ -257,32 +262,33 @@ function updateSignalLabels(){
   $('#gold-qc').hidden=!state.hasGold;
 }
 function normalizationControls(){
-  const choice=$('#has-gold').value;
+  const choice=$('#has-gold').value;goldUI.controls();
   $('#gold-options').hidden=choice!=='yes';$('#normalize').disabled=!choice;
   $('#normalize').textContent=choice==='no'?'Skip reflectance · continue with raw intensity →':'Calculate reflectance';
 }
 async function refreshNormalization(epoch){
-  normalizationControls();$('#gold-trends').hidden=true;$('#normalization-preview').replaceChildren();
+  normalizationControls();$('#gold-trends').hidden=true;
+  $('#normalization-preview').replaceChildren();$('#reflectance-preview').replaceChildren();
+  goldUI.clearPreview();
   await heatmap($('#normalization-preview'),'full_raw','Raw MCT intensity',null,epoch);
-  if(state.hasGold&&!state.normalizationDirty)await heatmap($('#normalization-preview'),'full_reflectance','Reflectance = raw / gold reference',null,epoch);
   if(epoch!==state.viewEpoch)return;
-  await refreshSignalTrends(epoch);
-  $('#normalization-status').textContent=state.normalizationDirty?'Choose the gold-reference option and confirm. Any previous normalization is no longer current.':state.hasGold?'Cyan crosses show the exact raw pixels used. Verify that these pixels lie on the gold patch. Each image uses its own reference mean.':'Reflectance was skipped. Subsequent steps use raw intensity.';
+  await goldUI.preview();
+  if(epoch!==state.viewEpoch)return;
+  if(state.hasGold&&!state.normalizationDirty)await heatmap($('#reflectance-preview'),'full_reflectance','Reflectance = raw / gold reference',null,epoch);
+  if(epoch===state.viewEpoch)await refreshSignalTrends(epoch);
 }
-function normalizationChanged(){state.normalizationDirty=true;invalidateFrom(4);normalizationControls();if(state.step===3)refreshView().catch(e=>notify(e.message,true));}
+function normalizationChanged(){goldUI.changed();}
 $('#has-gold').onchange=normalizationChanged;
 $('#normalize').onclick=()=>busy($('#normalize'),async()=>{
   const hasGold=$('#has-gold').value==='yes';if(!$('#has-gold').value)throw Error('Choose whether a gold patch reference is available.');
-  const d=await api('/api/normalize',{has_gold:hasGold,n_pixels:+$('#reference-pixels').value,robust_z_threshold:+$('#qc-z').value,relative_threshold:+$('#qc-deviation').value});
-  Object.assign(state,{hasGold:d.has_gold,normalizationDirty:false,qc:d.qc,version:d.version,cnr:[],cnrDirty:true,r0:[]});state.rois={on:null,r0:null,background:null,target:null};driftReference=null;driftROIs=null;updateSignalLabels();unlock(4);
+  const d=await api('/api/normalize',goldUI.payload());
+  Object.assign(state,{hasGold:d.has_gold,normalizationDirty:false,qc:d.qc,version:d.version,cnr:[],cnrDirty:true,r0:[]});state.rois={on:null,r0:null,background:null,target:null};driftReference=null;driftROIs=null;goldUI.resetCrop();updateSignalLabels();unlock(4);
   notify(hasGold?'Reflectance calculated. Review the selected gold pixels and both images before continuing.':'Reflectance skipped. Cropping and corrections will use raw intensity.');
   if(hasGold)await refreshView();else go(4);
 });
 let driftReference=null, driftROIs=null;
-function captureDriftReference(){driftReference={reference_pattern:$('#preview-pattern').value,wavenumber:+$('#preview-band').value};driftROIs=null;$('#drift-reference').textContent=`Reference: ${driftReference.reference_pattern} · ${driftReference.wavenumber} cm⁻¹`;$('#drift-table').replaceChildren();}
-function cropPayload(){if(!state.rois.on)throw Error('Draw an on-MS ROI first.');if(!driftReference)captureDriftReference();return {roi:state.rois.on,drift:{enabled:$('#drift-enabled').checked,...driftReference,side:$('#drift-side').value,max_shift:+$('#drift-max').value}};}
-$('#preview-drift').onclick=()=>busy($('#preview-drift'),async()=>{const d=await api('/api/crop-preview',cropPayload());driftROIs=d.rois;table($('#drift-table'),d.records,['pattern','dx','dy','left_gold_x','right_gold_x']);drawAll();notify('Crop preview ready. Switch preview patterns to inspect adjusted positions.');});
-for(const id of ['drift-enabled','drift-side','drift-max'])$(`#${id}`).onchange=()=>{driftROIs=null;invalidateFrom(5);$('#drift-table').replaceChildren();drawAll();};
+function captureDriftReference(){goldUI.baseChanged();driftReference={reference_pattern:$('#preview-pattern').value,wavenumber:+$('#preview-band').value};driftROIs=null;$('#drift-reference').textContent=`Reference: ${driftReference.reference_pattern} · ${driftReference.wavenumber} cm⁻¹`;$('#drift-table').replaceChildren();}
+function cropPayload(){if(!state.rois.on)throw Error('Draw an on-MS ROI first.');if(!driftReference)captureDriftReference();return {roi:state.rois.on,drift:{...goldUI.cropSettings(),enabled:$('#drift-enabled').checked,...driftReference,side:$('#drift-side').value,max_shift:+$('#drift-max').value}};}
 function coords(name){const root=$(`#${name==='on'?'on':'r0'}-coordinates`);root.replaceChildren();const roi=state.rois[name];for(const key of ['x_min','x_max','y_min','y_max']){const label=el('label',key.replace('_',' ')),input=el('input');input.type='number';input.min=0;input.value=roi?roi[key]:'';input.oninput=()=>{if(!state.rois[name])state.rois[name]={x_min:0,x_max:0,y_min:0,y_max:0};state.rois[name][key]=+input.value;if(name==='on')captureDriftReference();invalidateFrom(name==='on'?5:7);drawAll()};label.append(input);root.append(label)}}
 const r0ReferenceBands={};
 function renderR0References(){
@@ -298,7 +304,7 @@ function renderR0References(){
 }
 $('#r0-apply-all').onclick=()=>{const wn=+$('#r0-all-band').value;for(const pattern of state.patterns)r0ReferenceBands[pattern]=wn;invalidateFrom(7);refreshView().catch(e=>notify(e.message,true));};
 function imageParams(kind){return {pattern:$('#preview-pattern').value,wavenumber:$('#preview-band').value,kind,low:$('#display-low').value,high:$('#display-high').value,version:state.version}}
-async function heatmap(root,kind,title,roiName=null,epoch=state.viewEpoch){if(kind==='absorbance'&&state.baseline_enabled?.[$('#preview-band').value]===false)title='Absorbance · baseline not applied';const card=el('div',undefined,'image-card');if(['absorbance','baseline'].includes(kind))card.dataset.absorbancePreview='true';card.append(el('h4',title));if(roiName==='cnr'){const metrics=el('div',undefined,'cnr-parameters');renderCNRParameters(metrics);card.append(metrics);}root.append(card);const params=imageParams(kind);if(roiName==='cnr')params.cmap=$('#cnr-cmap').value;const zeroKey=root.id+':'+kind;params.colorbar_zero=zeroColorbars.has(zeroKey);zeroControl(card,zeroKey,()=>refreshView());if(kind==='full_raw')params.brightest='true';if(kind==='spectrum'){params.window=String($('#inspection-window').checked);params.min_frequency=$('#candidate-min').value;}if(roiName==='cnr'&&$('#cnr-reuse-r0').checked)params.cnr_background_source='analyte_free';if(roiName==='r0'&&$('#r0-method').value!=='roi'){params.r0_method=$('#r0-method').value;params.r0_count=$('#r0-count').value;params.r0_reference_band=r0ReferenceBands[$('#preview-pattern').value];if($('#r0-restrict').checked){if(!state.rois.r0){card.append(el('p','Draw a search rectangle to preview selected pixels.','hint'));params.r0_method='roi';}else params.r0_search_roi=JSON.stringify(state.rois.r0);}}const data=await api('/api/image?'+new URLSearchParams(params));if(epoch!==state.viewEpoch)return;if(!data.available){card.append(el('div',kind==='baseline'?'Baseline not applied for this wavenumber':'Available after processing','placeholder'));return}const wrap=el('div',undefined,'heatmap'),canvas=el('canvas');canvas.width=data.width;canvas.height=data.height;wrap.append(canvas);const bar=el('div',undefined,'bar'),strip=el('div',undefined,'strip'),ticks=el('div',undefined,'ticks');if(roiName==='cnr')setColorbar(strip,params.cmap);[data.vmax,(data.vmax+data.vmin)/2,data.vmin].forEach(v=>ticks.append(el('span',v.toFixed(3))));bar.append(strip,ticks);wrap.append(bar);card.append(wrap);if(kind==='spectrum')card.append(el('div','fx: −0.5 → +0.5; fy: −0.5 (top) → +0.5 (bottom)','axis-hint'));const image=new Image;image.src='data:image/png;base64,'+data.png;await image.decode();if(epoch!==state.viewEpoch)return;const view={canvas,image,data,kind,roiName,titleNode:card.querySelector('h4'),metricsNode:card.querySelector('.cnr-parameters'),title};if(roiName==='cnr'){const button=el('button','Download current image · PNG','secondary');button.onclick=()=>busy(button,async()=>{if(lineProfile.start&&lineProfile.end&&!lineProfile.result){await refreshLineProfile();if(!lineProfile.result)throw Error('Wait for the line profile to finish, then download again.');}return QCLImages.download(canvas,data,`${params.pattern} · ${params.wavenumber} cm⁻¹ · ${title}`,`${params.pattern}_${params.wavenumber}_${kind==='baseline'?'Abs_baseline_corrected':kind}`,card);});card.append(button);}state.canvases.push(view);bindCanvas(view);draw(view);QCLPixelAxes.attach(canvas);if(data.gold_pixels&&!state.normalizationDirty)card.append(scientificLabel(el('p',undefined,'hint'),data.gold_pixels.length+' normalization pixels · I_gold = '+fmt(data.i_goldref)));if(kind==='spectrum'){renderPeaks(data.peaks||[]);addSpectrumLabels(wrap,data);}if(roiName==='r0'&&data.cell_free_pixels)$('#r0-preview-status').textContent=`${data.cell_free_pixels.length} ${$('#r0-method').value} pixels from ${data.reference_wavenumber} cm⁻¹ · preview reference mean ${fmt(data.cell_free_r0)}`}
+async function heatmap(root,kind,title,roiName=null,epoch=state.viewEpoch){if(kind==='absorbance'&&state.baseline_enabled?.[$('#preview-band').value]===false)title='Absorbance · baseline not applied';const card=el('div',undefined,'image-card');if(['absorbance','baseline'].includes(kind))card.dataset.absorbancePreview='true';card.append(el('h4',title));if(roiName==='cnr'){const metrics=el('div',undefined,'cnr-parameters');renderCNRParameters(metrics);card.append(metrics);}root.append(card);const params=imageParams(kind);if(roiName==='cnr')params.cmap=$('#cnr-cmap').value;const zeroKey=root.id+':'+kind;params.colorbar_zero=zeroColorbars.has(zeroKey);zeroControl(card,zeroKey,()=>refreshView());if(kind==='full_raw')params.gold_overlay=String(state.step!==3);if(kind==='spectrum'){params.window=String($('#inspection-window').checked);params.min_frequency=$('#candidate-min').value;}if(roiName==='cnr'&&$('#cnr-reuse-r0').checked)params.cnr_background_source='analyte_free';if(roiName==='r0'&&$('#r0-method').value!=='roi'){params.r0_method=$('#r0-method').value;params.r0_count=$('#r0-count').value;params.r0_reference_band=r0ReferenceBands[$('#preview-pattern').value];if($('#r0-restrict').checked){if(!state.rois.r0){card.append(el('p','Draw a search rectangle to preview selected pixels.','hint'));params.r0_method='roi';}else params.r0_search_roi=JSON.stringify(state.rois.r0);}}const data=await api('/api/image?'+new URLSearchParams(params));if(epoch!==state.viewEpoch)return;if(!data.available){card.append(el('div',kind==='baseline'?'Baseline not applied for this wavenumber':'Available after processing','placeholder'));return}const wrap=el('div',undefined,'heatmap'),canvas=el('canvas');canvas.width=data.width;canvas.height=data.height;wrap.append(canvas);const bar=el('div',undefined,'bar'),strip=el('div',undefined,'strip'),ticks=el('div',undefined,'ticks');if(roiName==='cnr')setColorbar(strip,params.cmap);[data.vmax,(data.vmax+data.vmin)/2,data.vmin].forEach(v=>ticks.append(el('span',v.toFixed(3))));bar.append(strip,ticks);wrap.append(bar);card.append(wrap);if(kind==='spectrum')card.append(el('div','fx: −0.5 → +0.5; fy: −0.5 (top) → +0.5 (bottom)','axis-hint'));const image=new Image;image.src='data:image/png;base64,'+data.png;await image.decode();if(epoch!==state.viewEpoch)return;const view={canvas,image,data,kind,roiName,titleNode:card.querySelector('h4'),metricsNode:card.querySelector('.cnr-parameters'),title};if(roiName==='cnr'){const button=el('button','Download current image · PNG','secondary');button.onclick=()=>busy(button,async()=>{if(lineProfile.start&&lineProfile.end&&!lineProfile.result){await refreshLineProfile();if(!lineProfile.result)throw Error('Wait for the line profile to finish, then download again.');}return QCLImages.download(canvas,data,`${params.pattern} · ${params.wavenumber} cm⁻¹ · ${title}`,`${params.pattern}_${params.wavenumber}_${kind==='baseline'?'Abs_baseline_corrected':kind}`,card);});card.append(button);}state.canvases.push(view);bindCanvas(view);draw(view);QCLPixelAxes.attach(canvas);if(data.gold_pixels&&!state.normalizationDirty)card.append(scientificLabel(el('p',undefined,'hint'),data.gold_pixels.length+' normalization pixels · I_gold = '+fmt(data.i_goldref)));if(kind==='spectrum'){renderPeaks(data.peaks||[]);addSpectrumLabels(wrap,data);}if(roiName==='r0'&&data.cell_free_pixels)$('#r0-preview-status').textContent=`${data.cell_free_pixels.length} ${$('#r0-method').value} pixels from ${data.reference_wavenumber} cm⁻¹ · preview reference mean ${fmt(data.cell_free_r0)}`}
 function addSpectrumLabels(wrap,data){
   // Vector annotations remain sharp when a low-resolution FFT image is enlarged.
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
@@ -375,7 +381,7 @@ async function refreshView(){
   if(state.step===3){await refreshNormalization(epoch);return;}
   updateSignalLabels();
   if(state.step===4){
-    $('#crop-preview').replaceChildren();coords('on');
+    $('#crop-preview').replaceChildren();coords('on');goldUI.cropControls();
     await heatmap($('#crop-preview'),$('#raw-view').value,state.hasGold?'Full image':'Full raw intensity','on',epoch);
     if(state.hasGold){table($('#qc-table'),state.qc,['pattern','wavenumber','i_goldref','reference_valid','frame_valid']);chart($('#qc-chart'),state.bands.map(wn=>({name:String(wn),values:state.qc.filter(r=>r.wavenumber===wn).map(r=>r.i_goldref)})));}
   }
@@ -394,6 +400,7 @@ async function refreshView(){
 
 function drawGoldPixels(canvas,pixels){
   if(state.normalizationDirty)return;
+  if(pixels.length>500){const ctx=canvas.getContext('2d');ctx.fillStyle='#00eaff99';for(const [y,x] of pixels)ctx.fillRect(x,y,1,1);return;}
   if(!canvas.parentElement.classList.contains('roi-image-holder'))drawROIOverlay(canvas,[]);
   const svg=canvas.parentElement.querySelector('.roi-overlay'),ns='http://www.w3.org/2000/svg';
   svg.querySelector('.gold-pixels')?.remove();const group=document.createElementNS(ns,'g');group.classList.add('gold-pixels');
@@ -401,7 +408,7 @@ function drawGoldPixels(canvas,pixels){
   for(const [y,x] of pixels){const cross=document.createElementNS(ns,'path');cross.setAttribute('d',`M ${x+.5-arm} ${y+.5} h ${2*arm} M ${x+.5} ${y+.5-arm} v ${2*arm}`);cross.setAttribute('stroke','#00eaff');cross.setAttribute('stroke-width','1');cross.setAttribute('vector-effect','non-scaling-stroke');cross.setAttribute('fill','none');group.append(cross);}
   svg.append(group);
 }
-$('#confirm-crop').onclick=()=>busy($('#confirm-crop'),async()=>{if(!state.rois.on)throw Error('Please first Select the on-MS region.');const d=await api('/api/crop',cropPayload());state.version=d.version;state.rois.r0=state.rois.background=state.rois.target=null;unlock(5);notify('Per-pattern on-MS crops confirmed.');go(5)});
+$('#confirm-crop').onclick=()=>busy($('#confirm-crop'),async()=>{if(!state.rois.on)throw Error('Please first Select the on-MS region.');const d=await api('/api/crop',cropPayload());state.version=d.version;goldUI.setCrop(d);state.rois.r0=state.rois.background=state.rois.target=null;unlock(5);notify('Per-pattern on-MS crops confirmed.');go(5)});
 function filterMode(){const mode=$('#filter-mode').value;$$('[data-filter]').forEach(n=>n.hidden=n.dataset.filter!==mode&&mode!=='combined')}
 $('#filter-mode').onchange=()=>{filterMode();processingChanged()};
 $('#clear-notches').onclick=()=>{$('#notches').value='';processingChanged()};
@@ -577,7 +584,7 @@ for(const id of ['display-low','display-high'])$('#'+id).addEventListener('input
 });
 $$('[data-go]').forEach(b=>b.onclick=()=>go(+b.dataset.go));
 $$('section[data-step="5"] input, section[data-step="5"] textarea, #rb-polarity').forEach(n=>{if(!['inspection-window','candidate-min'].includes(n.id))n.addEventListener('input',processingChanged)});$('#candidate-min').oninput=()=>refreshView().catch(e=>notify(e.message,true));
-for(const id of ['reference-pixels','qc-z','qc-deviation'])$(`#${id}`).onchange=normalizationChanged;
+for(const id of ['reference-pixels','qc-z','qc-deviation'])$(`#${id}`).oninput=normalizationChanged;
 
 renderNav();filterMode();r0Mode();
 
@@ -662,7 +669,7 @@ window.addEventListener('resize',()=>{if(fitResult&&!$('#baseline-inspector').hi
 
 const sharedGroups={
   spectral:[],
-  normalization:['has-gold','reference-pixels','qc-z','qc-deviation'],
+  normalization:['has-gold','reference-pixels','qc-z','qc-deviation','gold-method','gold-position','gold-statistic','gold-selection','gold-weighting','gold-trim','gold-z','gold-low','gold-high','gold-tracking','gold-max','gold-margin'],
   processing:['fourier-enabled','filter-mode','notches','notch-sigma-x','notch-sigma-y','notch-strength','protect-radius','fourier-pad','cutoff-x','cutoff-y','rolling-enabled','rb-radius','rb-height','rb-polarity','rb-sigma','rb-pad'],
   analyte:['r0-method','r0-count']
 };
@@ -705,7 +712,7 @@ function applyShared(settings){
     if(settings.mapping){state.mapping=JSON.parse(JSON.stringify(settings.mapping));state.baseline_enabled=JSON.parse(JSON.stringify(settings.baseline_enabled||{}));}
     if(from===3){$('#center-options').replaceChildren();for(const wn of state.discovery.wavenumbers)$('#center-options').append(checkbox(wn,!!state.mapping[wn],on=>{chooseCenter(wn,on);}));renderMapping();}
     else if(Number.isFinite(from))invalidateFrom(from);
-    if(from<=4){state.normalizationDirty=true;normalizationControls();}
+    if(from<=4){state.normalizationDirty=true;goldUI.sharedChanged(previous.fields);normalizationControls();}
     filterMode();const extreme=$('#r0-method').value!=='roi';$('#r0-roi-controls').hidden=extreme&&!$('#r0-restrict').checked;$('#r0-extreme-controls').hidden=!extreme;
     if(Number.isFinite(from)){go(Math.min(state.step,state.maxStep));notify('Shared settings updated. Recompute the affected steps for this folder.');}
   }finally{applyingShared=false;}
@@ -1004,7 +1011,7 @@ function restoreReproducedState(d){
   Object.assign(fields,{'drift-enabled':!!drift.enabled,'drift-side':drift.side||'both','drift-max':drift.max_shift??20,'r0-restrict':!!d.r0_selection.search_roi,'cnr-reuse-r0':d.cnr_rois?.background_source==='analyte_free'});
   for(const [id,value] of Object.entries(fields)){const n=$('#'+id);if(n.type==='checkbox')n.checked=value;else n.value=value;}
   Object.keys(r0ReferenceBands).forEach(p=>delete r0ReferenceBands[p]);Object.assign(r0ReferenceBands,d.r0_selection.reference_bands||{});
-  driftReference=drift.enabled?{reference_pattern:drift.reference_pattern,wavenumber:drift.wavenumber}:null;driftROIs=drift.enabled?d.on_rois:null;
+  driftReference=drift.reference_pattern?{reference_pattern:drift.reference_pattern,wavenumber:drift.wavenumber}:null;driftROIs=d.on_roi?d.on_rois:null;
   Object.assign(state,{version:d.version,hasGold:d.has_gold,normalizationDirty:false,qc:d.qc,r0:d.r0,cnr:d.cnr,cnrDirty:false,mode:null,time:null,
     rois:{on:d.on_roi,r0:d.r0_roi||d.r0_selection.search_roi||null,background:d.cnr_rois?.background||null,target:d.cnr_rois?.target||null}});
   const contrast=d.cnr[0];$('#display-low').value=contrast?.contrast_low_percentile??0;$('#display-high').value=contrast?.contrast_high_percentile??100;
@@ -1012,7 +1019,7 @@ function restoreReproducedState(d){
   $('#r0-roi-controls').hidden=d.r0_selection.method!=='roi'&&!d.r0_selection.search_roi;$('#r0-extreme-controls').hidden=d.r0_selection.method==='roi';
   $('#time-player').hidden=true;const frames=d.qc.map(q=>q.frame);$('#time-start').value=Math.min(...frames);$('#time-end').value=Math.max(...frames);
   $('#discovery-summary').hidden=false;$('#discovered-bands').replaceChildren(...d.bands.map(w=>el('span',`${w} cm⁻¹`,'chip')));$('#discovery-count').textContent=`${d.discovery.files} full raw images restored from project ZIP`;
-  updatePreview();filterMode();normalizationControls();updateSignalLabels();
+  updatePreview();goldUI.reset(d);filterMode();normalizationControls();updateSignalLabels();
   reproductionReport=d.report;$('#reproduction-report').hidden=!d.report;
   const labels={exact:'Exactly reproduced',within_tolerance:'Reproduced within tolerance',mismatch:'Differences detected',unverified:'Recomputed; some results could not be verified'};
   if(d.report){

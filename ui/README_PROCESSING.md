@@ -112,16 +112,13 @@ medium temperature statistics when smoothing is enabled.
    bracket the center and exclude the center itself. The union of all center
    and reference bands is the processing set. Select one or more complete
    patterns; missing-band patterns are shown and cannot be selected.
-3. **Calculate reflectance:** explicitly choose whether a gold patch reference
-   is available. With gold, each full image is divided by its brightest-N-pixel
-   mean. Cyan crosses show the exact normalization pixels beside the resulting
-   reflectance image; verify that they belong to gold. QC measures reference
-   variation across patterns. Without gold, skip normalization and retain raw
-   MCT intensity. In multi-folder mode, Section 3 settings are shared by default;
-   disable its sharing switch to configure datasets independently.
-4. Draw one shared on-MS ROI on the selected signal (raw intensity without gold,
-   reflectance with gold), checking alignment across bands/patterns. Gold drift
-   tracking is available only with a gold reference.
+3. **Calculate reflectance** with a manual gold rectangle (default), editable
+   automatic detection or the legacy global brightest-N method. The default
+   ROI reference is the median. Inspect raw pixels and statistics before
+   committing. With no gold, continue directly with raw intensity.
+4. Draw the base on-MS rectangle. Preview the fixed crop, use Section 3 shifts
+   as suggestions, or track gold independently. Review each pattern and adjust
+   its X/Y offsets if needed. The crop size stays fixed across all images.
 5. Optionally apply paired Gaussian notches or an elliptical Gaussian low-pass,
    then rolling-ball multiplicative flat-field correction to every selected image.
    Both enable switches default off; commit **Process all involved bands** even
@@ -162,6 +159,64 @@ creation times are unavailable. Local folder imports use creation times
 when available, with modification-time fallback recorded.
 
 ## Scientific parameters and boundaries
+
+### Gold normalization and horizontal tracking
+
+Choose **Left**, **Right** (default) or **Both**. Drag on the raw image or
+enter half-open full-image bounds. For two patches, switch **Draw / edit**
+between left and right. The rectangles must be separate and ordered.
+**Detect gold** proposes rectangles on the displayed raw image. It uses
+a lightly smoothed copy, several brightness thresholds and connected components.
+It looks for a bright strip in the requested half of the image, favors a width
+near 15 px, and applies an adjustable inset (default 3 px on each edge). There is no fixed
+MS gap or full-height requirement. Review overlays for other bright features,
+tilt or weak edges. You can replace any suggestion by drawing a rectangle.
+
+All reference values use unsmoothed raw data. Each full image is divided by
+its own positive, finite reference. Display limits have no effect.
+
+| Statistic | Pixels and estimator |
+| --- | --- |
+| Median (default) | Median of all ROI pixels |
+| Mean | Arithmetic mean of all ROI pixels |
+| Trimmed mean | Remove floor(N × trim / 100) samples at each end, then average. Default 10% per tail. |
+| Brightest N | Average the top N pixels (default 100). Ties use row-major order within each side. |
+| Percentile range mean | Average values within inclusive percentile limits (default 10 to 90). |
+| MAD rejection | Average pixels with 0.67448975 × absolute deviation from median ≤ threshold × MAD. Default threshold 3.5. Zero MAD retains only ties at the median. |
+
+**Pooled pixels** filters both rectangles as one sample. Its side summaries
+describe the retained pixels from each side, so a side can be empty.
+**Equal ROI weights** filters each side separately, then averages the two
+reference estimates. Brightest N then requires N pixels per side. Combined
+descriptive statistics always describe the selected pixels together.
+The final Reference signal row is the denominator. Sample SD and CV are
+undefined for a single pixel. CV is 100 × SD / absolute mean.
+
+**Independent** reselects on each image. **Shared across bands** selects
+on the reference band of each pattern and reuses those coordinates for
+every band in that pattern. Mean and median use all pixels in either mode.
+**Global brightest N** retains the original per-image full-frame method.
+
+**Fixed ROI** uses one set of rectangles for the dataset. For **Automatic X**
+or **Manual per pattern**, define the base on the reference pattern first.
+Other patterns inherit the base or its tracked position until edited.
+Automatic tracking matches median column profiles including the flanks
+by normalized correlation at the reference band. It rejects weak or ambiguous
+matches, excessive shifts (default limit 20 px) and side disagreement above
+3 px. **Check all positions** lists failures. Select the pattern, edit the ROI
+and check again. **Reset ROI** on a non-reference pattern removes its override.
+With manual edits, the suggested shift is the rounded mean of the changes
+in horizontal ROI centers. No automatic Y shift is applied.
+
+Section 4 rebases the suggestion to the pattern on which the MS rectangle
+was drawn. Enter X and Y offsets from that base for individual patterns.
+**Reset to suggested position** removes a local edit. Redrawing the base
+clears all MS overrides. All bands within a pattern use the same final crop.
+
+The ZIP retains gold settings, per-pattern positions, full-image pixel lists,
+reference statistics, MS suggestions and final offsets. Summary table exports
+include `gold_statistics.csv`. Apply saved settings requires fresh spatial
+selections on new data. Reproduce reuses committed positions and pixels.
 
 ### Optional stages and live preview
 
@@ -310,7 +365,7 @@ Sections 2, 3, 5 and 6 each have a workspace-wide sharing switch, visible when
 multiple folder tabs exist. Sections 2 and 5 default off; Sections 3 and 6 default on:
 
 - Section 2: center/reference wavenumber mappings.
-- Section 3: gold-reference choice, pixel count and QC thresholds.
+- Section 3: gold selection, side, estimator, screening, tracking mode and QC settings. Reference patterns, bands and spatial selections stay local.
 - Section 5: Fourier and rolling-ball settings, including enabled flags.
 - Section 6: analyte-free selection method and extreme-pixel count.
 
@@ -501,7 +556,7 @@ mismatches are reported and the recomputed results remain inspectable.
 
 Saved full-image gold pixels, crop positions and crop-local analyte-free pixels
 are reused without rerunning automatic selection or drift tracking. The signal
-values, reference means, Fourier/rolling-ball stages, absorbance, baseline and
+values, reference estimates, Fourier/rolling-ball stages, absorbance, baseline and
 CNR are recalculated. Saved result arrays are used only as verification targets.
 The report checks shapes, invalid-value positions, arrays/masks, reference
 levels, R0, QC and CNR. It distinguishes exact agreement, agreement within
@@ -587,10 +642,10 @@ subset of the original bands and patterns).
 
 ## Temporal signal diagnostics
 
-Section 3 shows **I_goldref vs. pattern** after gold normalization, for the
-currently selected **Preview wavenumber**. It uses the full-image gold-pixel
-means actually used to calculate reflectance. Editing normalization settings
-hides the old graph until normalization is recalculated.
+Section 3 plots the committed gold signal against pattern at the selected
+band and against wavenumber for the selected pattern. Both plots include
+QC-flagged results. For two ROIs they also show side estimates. Editing
+normalization settings hides both graphs until normalization is recalculated.
 
 Section 6 shows **R₀ vs. pattern** and **Median R vs. pattern**, also following
 Preview wavenumber. R₀ is the committed corrected-signal mean over the exact

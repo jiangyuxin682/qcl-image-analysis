@@ -31,7 +31,7 @@ def _gold_position(profile, lo, hi):
     return lo + (left + right) / 2
 
 
-def gold_drift_rois(images, reference_pattern, roi, side="both", max_shift=20, tolerance=3):
+def gold_drift_rois(images, reference_pattern, roi, side="both", max_shift=20, tolerance=3, *, manual_fallbacks=()):
     """Return per-pattern ROIs and diagnostics from one common spectral band."""
     if side not in {"left", "right", "both"}:
         raise ValueError("Gold side must be left, right, or both.")
@@ -68,5 +68,10 @@ def gold_drift_rois(images, reference_pattern, roi, side="both", max_shift=20, t
                             "left_gold_x": positions.get("left"),
                             "right_gold_x": positions.get("right")})
         except ValueError as exc:
+            if pattern in manual_fallbacks:
+                # Section 4 applies the explicit X/Y offsets after collecting suggestions.
+                rois[pattern] = roi
+                records.append({"pattern": pattern, "dx": None, "dy": 0, "error": str(exc)})
+                continue
             raise ValueError(f"Drift correction failed for {pattern}: {exc}") from exc
     return rois, records

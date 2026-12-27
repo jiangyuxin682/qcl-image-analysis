@@ -17,7 +17,7 @@ Start with the [macOS / Windows installation guide](INSTALLATION.md). This guide
 | CNR background / target | Regions used to measure background variation and target signal |
 | Image stage | Raw, after Fourier, after rolling-ball, absorbance, after baseline, etc. |
 
-Spectral reference wavenumbers, the gold reference, and spatial background ROIs serve different purposes. Choose them according to your experiment. The software does not automatically determine whether a bright region is gold or whether a region is analyte-free.
+Spectral reference wavenumbers, the gold reference, and spatial background ROIs serve different purposes. Choose them according to your experiment. Check that any proposed gold ROI covers gold and that your analyte-free selection is suitable.
 
 ## 1. Prepare and import data (Section 1)
 
@@ -87,7 +87,7 @@ The processing set includes all centers and their references. Preview pattern/wa
 
 Under **Gold patch reference**, explicitly indicate whether the images contain a gold reference.
 
-- **Yes**: the mean of the N brightest pixels in each full raw image becomes its gold reference for relative reflectance. Verify the marked pixels are actually on gold. Set N and QC thresholds for your data, then calculate.
+- **Yes**: draw a gold ROI on the raw image (right side and median by default), or choose automatic detection and click **Detect gold**. Check the overlay and live statistics. For a moving strip, choose **Automatic X**, set the reference pattern and band, then **Check all positions**. Correct flagged patterns before calculating. **Global brightest N** retains the original full-image method.
 - **No**: skip reflectance normalization and continue using raw intensity. Do not select Yes merely to advance the workflow.
 
 Absorbance can still be calculated without gold. Section 6 uses each corrected image's own analyte-free intensity as the denominator.
@@ -96,7 +96,7 @@ Absorbance can still be calculated without gold. Section 6 uses each corrected i
 
 Drag an **on-MS ROI** covering the sample region to analyze. Switch previews to check that the region is appropriate across selected bands and patterns, then commit it.
 
-The ROI is reused within the dataset; different folders can use different regions. Coordinates are pixels, not micrometers. Read the detailed reference and inspect tracking before enabling gold drift tracking; you can leave it off for your first analysis.
+The ROI is reused within the dataset; different folders can use different regions. Coordinates are pixels, not micrometers. To reuse tracked gold positions, enable **Use Section 3 gold shifts as suggestions**. Preview the boxes and adjust individual X/Y offsets as needed. Redrawing the base clears those edits.
 
 ## 5. Fourier and rolling-ball (Section 5)
 
