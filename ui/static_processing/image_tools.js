@@ -1,17 +1,29 @@
-/* Shared display tools for Section 8 and Final comparison. */
+/* Shared display tools for Section 8, Timelapse and Final comparison. */
 window.QCLImages = (() => {
   const orientation = {horizontal:false, vertical:false};
+  const timeOrientation = {horizontal:false, vertical:false};
   const section=document.querySelector('section[data-step="8"]')||document.querySelector('#comparison');
   const controls=document.querySelector('#cnr-flip-controls')||document.querySelector('#compare-flip-controls');
   const style=document.createElement('style');
-  style.textContent='#six-stages .heatmap canvas,#six-stages .heatmap svg,#comparison-grid .heatmap img,#comparison-grid .roi-overlay{transform:scale(var(--image-flip-x,1),var(--image-flip-y,1));transform-origin:center}';
+  style.textContent='#six-stages .heatmap canvas,#six-stages .heatmap svg,#comparison-grid .heatmap img,#comparison-grid .roi-overlay,#time-image{transform:scale(var(--image-flip-x,1),var(--image-flip-y,1));transform-origin:center}';
   document.head.append(style);
-  if(controls)for(const axis of ['horizontal','vertical']){
-    const label=document.createElement('label');label.className='check';
-    const input=document.createElement('input');input.type='checkbox';input.id='flip-'+axis;
-    input.onchange=()=>{orientation[axis]=input.checked;section.style.setProperty('--image-flip-'+(axis==='horizontal'?'x':'y'),input.checked?'-1':'1');window.QCLLine?.orientLabels(section,orientation);window.QCLPixelAxes?.refresh();};
-    label.append(input,document.createTextNode(axis==='horizontal'?'Horizontal flip':'Vertical flip'));controls.append(label);
+  function mountFlips(container,host,settings,prefix){
+    if(!container||!host)return;
+    for(const axis of ['horizontal','vertical']){
+      const label=document.createElement('label');label.className='check';
+      const input=document.createElement('input');input.type='checkbox';input.id=prefix+axis;
+      input.onchange=()=>{
+        settings[axis]=input.checked;
+        host.style.setProperty('--image-flip-'+(axis==='horizontal'?'x':'y'),input.checked?'-1':'1');
+        if(settings===orientation)window.QCLLine?.orientLabels(host,settings);
+        window.QCLPixelAxes?.refresh();
+      };
+      label.append(input,document.createTextNode(axis==='horizontal'?'Horizontal flip':'Vertical flip'));
+      container.append(label);
+    }
   }
+  mountFlips(controls,section,orientation,'flip-');
+  mountFlips(document.querySelector('#time-flip-controls'),document.querySelector('#time-player'),timeOrientation,'time-flip-');
   function eventPoint(event,image){
     if(!image.closest('#six-stages, #comparison-grid'))return {clientX:event.clientX,clientY:event.clientY};
     const rect=image.getBoundingClientRect();
@@ -98,5 +110,5 @@ window.QCLImages = (() => {
     const colors={gray_r:['white','black'],gray:['black','white'],magenta:['black','#ff00ff'],yellow:['black','#ffff00'],blue:['black','#0000ff']};
     strip.style.background=colors[name]?`linear-gradient(to top, ${colors[name].join(', ')})`:'';
   }
-  return {orientation,eventPoint,download,setColorbar,drawScientificText};
+  return {orientation,timeOrientation,eventPoint,download,setColorbar,drawScientificText};
 })();

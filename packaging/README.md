@@ -11,4 +11,14 @@ checks. These are maintenance assets, not another user installation procedure.
 When checking a build, open [both Section 1 viewers](../ui/QUICKSTART.md#standalone-viewers).
 Verify that the packaged server serves `/ftir.js` and `/incubator.js`, that both
 panels can download PNGs, and that clearing one leaves the other intact.
+Check that Section 4 opens in **Start & size** and both Section 5 corrections
+start disabled. Verify Section 9 flips in playback and MP4 playback after export.
+
+The internal bundle installs the core UI dependencies. Cellpose and its model
+weights are separate. For the default Section 6 model path use the
+[source installation](../ui/INSTALLATION.md#cellpose-setup). On a build without
+the worker, check the model warning and exercise **Robust automatic** and a
+manual reference. Test reopening a Cellpose-assisted project using its saved
+coordinates without rerunning inference.
+
 Source changes do not establish that an executable has been built or validated.

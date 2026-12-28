@@ -28,7 +28,8 @@ import time
 import uuid
 import webbrowser
 import zipfile
-from dataclasses import asdict
+from contextlib import contextmanager
+from dataclasses import asdict, replace
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,32 +48,60 @@ from scipy.ndimage import maximum_filter
 from scipy.signal import savgol_filter
 
 from qcl_analysis.absorbance import calculate_absorbance
+from qcl_analysis.adaptive import (
+    ADAPTIVE_KEYS,
+    BandAnalysis,
+    filter_options,
+    recommend,
+)
 from qcl_analysis.baseline import correct_absorbance_baselines
+from qcl_analysis.boundary import safe_margins
 from qcl_analysis.cnr import compare_stage_cnr
 from qcl_analysis.cropping import crop_image
 from qcl_analysis.drift import gold_drift_rois
-from qcl_analysis.flat_field import FlatFieldResult, rolling_ball_flat_field
+from qcl_analysis.flat_field import FlatFieldResult, configured_flat_field
 from qcl_analysis.fourier import (
+    ADAPTIVE_MODES,
+    ADAPTIVE_PAD,
+    BUTTERWORTH_CUTOFF,
+    BUTTERWORTH_ORDER,
     FourierFilterResult,
+    apply_adaptive_filter,
     apply_fourier_combined_filter,
     apply_fourier_lowpass_filter,
     apply_fourier_notch_filter,
+    apply_notch_bank,
     fourier_spectrum,
 )
 from qcl_analysis.gold import (
     DEFAULT_GOLD_INSET,
+    GoldROI,
     detect_gold,
     gold_plan,
     gold_reference,
     sides,
     summarize_gold,
 )
+from qcl_analysis.injection import validate_injection
 from qcl_analysis.io import load_qcl_csv
 from qcl_analysis.qc import add_frame_quality_flags, add_reference_quality_flags
+from qcl_analysis.reference import (
+    cell_geometry,
+    cell_overlay,
+    cellpose_geometry,
+    cellpose_input,
+    instance_coverage,
+    reference_statistic,
+    robust_reference,
+    temporal_qc,
+)
 from qcl_analysis.reflectance import get_brightest_pixel_indices
 from qcl_analysis.roi import ROI
+from qcl_analysis.spatial import band_settings, inspect_spectra
+from qcl_analysis.spatial import diagnostics as spatial_diagnostics
 from ui.app import render_data_png
 from ui.colormaps import display_colormap
+from ui.reference_cellpose import runner as cellpose_runner
 from ui.reproduction import (
     AUXILIARY,
     MAX_UPLOAD,
@@ -80,6 +109,7 @@ from ui.reproduction import (
     export_options,
     reproduce,
     resolved_parameters,
+    result_arrays,
     result_filename,
     write_project,
 )
@@ -258,6 +288,7 @@ class ProcessingState:
     def __init__(self):
         self.lock = threading.RLock()
         self.progress_lock = threading.Lock()
+        self.cancel_event = threading.Event()
         self.progress = {"status": "idle", "completed": 0, "total": 0}
         self.last_video = None
         self._uploaded_inputs = None
@@ -294,16 +325,21 @@ class ProcessingState:
         self.clear_processed()
 
     def clear_processed(self):
+        self._band_analysis = {}
+        self._real_margins = {}
         self.ff = {}
         self.flat = {}
         self.parameters = {}
         self.clear_absorbance()
 
     def clear_absorbance(self):
+        self._cellpose_cache = {}
+        self._cellpose_config = None
         self.reproduction_report = None
         self.r0_roi = None
         self.r0_selection = {"method": "roi"}
         self.r0_pixels = {}
+        self.r0_masks = {}
         self.absorbance = {}
         self.baselines = {}
         self.r0_records = []
@@ -576,7 +612,7 @@ class ProcessingState:
             "qc": selected.drop(columns="path").to_dict(orient="records"),
         }
 
-    def _gold_config(self, payload):
+    def _gold_config(self, payload, *, replay=False):
         options = payload.get("gold_config") or {}
         method = options.get("method", "global")
         if method == "global":
@@ -587,21 +623,28 @@ class ProcessingState:
         if method not in ("manual", "automatic"):
             raise ValueError("Unknown gold selection method.")
         position = options.get("position", "right")
-        mode = options.get("selection", "independent")
+        # Only an exact replay carries the original selection and tracking metadata.
+        mode = options.get("selection", "independent") if replay else "independent"
         if mode not in ("independent", "shared"):
-            raise ValueError("Choose independent or shared gold pixels.")
-        band = integer(
-            options.get("reference_band", self.bands[0]), "Gold reference band"
-        )
-        if band not in self.bands:
-            raise ValueError("Choose a configured gold reference band.")
+            raise ValueError("Unknown saved gold pixel selection.")
+        # Detection and X tracking use the first selected pattern and the
+        # lowest involved wavenumber, including baseline bands.
+        reference_pattern, band = self.patterns[0], self.bands[0]
+        if replay:
+            reference_pattern = options.get("reference_pattern", reference_pattern)
+            band = integer(options.get("reference_band", band), "Gold reference band")
+            if band not in self.bands:
+                raise ValueError("Saved gold reference band is not configured.")
 
         def rectangles(values):
             result = {}
             for side in sides(position):
                 if not values.get(side):
                     raise ValueError(f"Draw or detect the {side} gold ROI first.")
-                result[side] = asdict(roi_from(values[side]))
+                region = values[side]
+                result[side] = GoldROI(
+                    **asdict(roi_from(region)), slope=float(region.get("slope", 0))
+                ).record()
             return result
 
         overrides = options.get("overrides", {})
@@ -616,13 +659,17 @@ class ProcessingState:
             else "pooled",
             "statistic": options.get("statistic", "median"),
             "reference_band": band,
-            "reference_pattern": options.get("reference_pattern", self.patterns[0]),
-            "tracking": options.get("tracking", "fixed"),
+            "reference_pattern": reference_pattern,
+            "tracking": options.get("tracking", "fixed") if replay else "auto",
             "max_shift": integer(options.get("max_shift", 20), "Maximum shift"),
             "margin": integer(options.get("margin", DEFAULT_GOLD_INSET), "Detection margin"),
             "rois": rectangles(options.get("rois", {})),
             "overrides": {k: rectangles(v) for k, v in overrides.items()},
         }
+        if "manual_sides" in options:
+            config["manual_sides"] = [
+                side for side in sides(position) if side in options["manual_sides"]
+            ]
         if config["statistic"] not in {
             "mean",
             "median",
@@ -653,16 +700,10 @@ class ProcessingState:
                 pixels = coordinates(saved, image.shape, count)
                 values = image[tuple(pixels.T)]
             return pixels, {"combined": summarize_gold(values, image.size, "mean")}
-        source = (
-            self.raw[key[0], config["reference_band"]]
-            if config["selection"] == "shared"
-            else None
-        )
         return gold_reference(
             image,
             plan[key[0]]["rois"],
             config,
-            selection_image=source,
             saved=coordinates(saved, image.shape) if saved is not None else None,
         )
 
@@ -711,7 +752,7 @@ class ProcessingState:
             & self.dataset.wavenumber.isin(self.bands)
         ].copy()
         ref, pixels, signals, stats = {}, {}, [], {}
-        config = self._gold_config(payload) if has_gold else {}
+        config = self._gold_config(payload, replay=saved_pixels is not None) if has_gold else {}
         n_pixels = config.get("count", 0)
         qc_settings, plan = {}, {}
         if has_gold:
@@ -730,25 +771,14 @@ class ProcessingState:
                         + " / ".join(errors)
                     )
             counts = []
-            shared = {}
             for row in selected.itertuples(index=False):
                 key = (row.pattern, int(row.wavenumber))
-                if row.pattern in shared and saved_pixels is None:
-                    pixels[key], stats[key] = gold_reference(
-                        self.raw[key],
-                        plan[row.pattern]["rois"],
-                        config,
-                        saved=shared[row.pattern],
-                    )
-                else:
-                    pixels[key], stats[key] = self._gold_sample(
-                        key,
-                        config,
-                        plan,
-                        saved_pixels[key] if saved_pixels is not None else None,
-                    )
-                    if config.get("selection") == "shared":
-                        shared[row.pattern] = pixels[key]
+                pixels[key], stats[key] = self._gold_sample(
+                    key,
+                    config,
+                    plan,
+                    saved_pixels[key] if saved_pixels is not None else None,
+                )
                 gold = stats[key]["combined"]["signal"]
                 if not np.isfinite(gold) or gold <= 0:
                     raise ValueError(
@@ -815,7 +845,7 @@ class ProcessingState:
         wn = integer(payload["wavenumber"], "Wavenumber")
         if wn not in self.bands:
             raise ValueError("Choose an involved wavenumber for signal trends.")
-        r0 = {(r["pattern"], r["wavenumber"]): r["r0"] for r in self.r0_records}
+        r0 = {(r["pattern"], r["wavenumber"]): r for r in self.r0_records}
 
         def median(array):
             if array is None:
@@ -829,7 +859,10 @@ class ProcessingState:
             rows.append({
                 "pattern": row.pattern, "frame": int(row.frame),
                 "i_goldref": float(row.i_goldref) if self.has_gold else None,
-                "r0": r0.get(key),
+                **{field: r0.get(key, {}).get(field) for field in (
+                    "r0", "statistic", "pixel_count", "mask_jaccard", "baseline_reference_offset",
+                    "reference_warning",
+                )},
                 "median_full": median((self.ref if self.has_gold else self.raw).get(key)),
                 "median_crop": median(self.crops.get(key)),
                 "median_corrected": median(self.flat[key].corrected) if key in self.flat else None,
@@ -845,7 +878,24 @@ class ProcessingState:
         self.require("referenced")
         images = self.processing_images()
         roi = roi_from(payload["roi"])
-        drift = payload.get("drift", {})
+        if roi.x_max - roi.x_min < 2 or roi.y_max - roi.y_min < 2:
+            raise ValueError("Draw an on-MS rectangle at least 2 × 2 pixels.")
+        # New interactive crops inherit the measured gold shifts. Keep explicit
+        # drift configurations readable for scripts and older projects.
+        drift = payload.get("drift")
+        if drift is None:
+            reference = payload.get("reference_pattern", self.patterns[0])
+            if reference not in self.patterns:
+                raise ValueError("Draw the on-MS rectangle on a selected pattern.")
+            drift = {
+                "reference_pattern": reference,
+                "wavenumber": payload.get("wavenumber", self.bands[0]),
+                "reuse_gold": bool(
+                    self.has_gold
+                    and self.gold_positions
+                    and self.gold_config.get("tracking") != "fixed"
+                ),
+            }
         rois = {pattern: roi for pattern in self.patterns}
         records = []
         edits = drift.get("overrides", {})
@@ -894,24 +944,110 @@ class ProcessingState:
                     )
                     crop_image(images[p, self.bands[0]], rois[p], copy=False)
                 except ValueError as exc:
+                    if drift.get("reuse_gold") and not edits:
+                        raise ValueError(
+                            f"The crop falls outside {p} after a {dx:+d} px X shift. "
+                            "Redraw the rectangle farther from the image edge."
+                        ) from exc
                     raise ValueError(f"{p}: adjust the MS displacement. {exc}") from exc
         for key, image in images.items():
             crop_image(image, rois[key[0]], copy=False)
-        return {"rois": {p: asdict(r) for p, r in rois.items()}, "records": records}
+        return {
+            "rois": {p: asdict(r) for p, r in rois.items()},
+            "records": records,
+            "settings": drift,
+        }
 
     def crop(self, payload):
         plan = self.crop_plan(payload)
         roi = roi_from(payload["roi"])
         rois = {p: roi_from(r) for p, r in plan["rois"].items()}
-        crops = {key: crop_image(a, rois[key[0]]) for key, a in self.processing_images().items()}
-        if min(next(iter(crops.values())).shape) < 2:
-            raise ValueError("The on-MS crop must be at least 2 × 2 pixels.")
+        crops = {
+            key: crop_image(a, rois[key[0]])
+            for key, a in self.processing_images().items()
+        }
         self.on_roi, self.on_rois, self.crops = roi, rois, crops
-        self.drift = {"settings": payload.get("drift", {}), "records": plan["records"]}
+        self.drift = {"settings": plan["settings"], "records": plan["records"]}
         self.clear_processed()
         self.stage = "cropped"
         self.version += 1
-        return {**self.status(), **plan, "shape": list(next(iter(crops.values())).shape)}
+        return {
+            **self.status(),
+            **plan,
+            "shape": list(next(iter(crops.values())).shape),
+        }
+
+    def _band_images(self, wn):
+        return {p: self.crops[p, wn] for p in self.patterns}
+
+    def _padding_context(self, key, f):
+        if not f.get("real_padding"):
+            return None
+        pattern, _ = key
+        width = integer(f.get("pad_pixels", ADAPTIVE_PAD), "Fourier padding")
+        images = self.processing_images()
+        roi = self.on_rois[pattern]
+        cache_key = (pattern, width)
+        if cache_key not in self._real_margins:
+            gold = self.gold_positions.get(pattern, {}).get("rois", {})
+            self._real_margins[cache_key] = safe_margins(
+                [images[pattern, w] for w in self.bands], roi, width,
+                [GoldROI(**r).bounds() for r in gold.values()],
+            )
+        margins = self._real_margins[cache_key]
+        return margins, margins.extend(images[key], roi)
+
+    def _frame_settings(self, settings, key):
+        f = settings["fourier"]
+        if f.get("enabled", True) and f.get("mode") in ADAPTIVE_MODES and f.get("real_padding"):
+            return {**settings, "_context": self._padding_context(key, f)}
+        return settings
+
+    def _prepare_band(self, settings, payload, wn, *, batch=False):
+        """Bind one shared set of frequencies before processing any frames."""
+        f = settings["fourier"]
+        if not f.get("enabled", True) or f.get("mode") not in ADAPTIVE_MODES:
+            return None
+        analysis = self._band_analysis.setdefault(wn, BandAnalysis())
+
+        def check():
+            if batch and self.cancel_event.is_set():
+                raise InterruptedError("Cancelled while finding spatial peaks.")
+
+        detection, peaks = analysis.plan(
+            self._band_images(wn), f, payload.get("peak_edits", {}).get(str(wn), []), check
+        )
+        settings["_peaks"] = peaks
+        return detection
+
+    def cutoff_recommendation(self, payload):
+        """Analyze at most one uncached band per request to yield the session lock."""
+        self.require("cropped")
+        wn = integer(payload["wavenumber"], "Wavenumber")
+        params = resolved_parameters(payload)
+        options = params.get("recommendation", {})
+        settings = band_settings(params, self.bands)
+        bands = [wn] if options.get("scope") == "current" else self.bands
+        spectra, orders, grids = {}, {}, {}
+        computed = False
+        for w in bands:
+            f = settings[w]["fourier"]
+            analysis = self._band_analysis.setdefault(w, BandAnalysis())
+            edits = params.get("peak_edits", {}).get(str(w), [])
+            images = self._band_images(w)
+            power = analysis.spectrum(images, f, edits, compute=False)
+            if power is None:
+                if computed:
+                    return {"done": False, "completed": len(spectra), "total": len(bands)}
+                power = analysis.spectrum(
+                    images, f, edits, compute=True,
+                    context=lambda p, w=w, f=f: self._padding_context((p, w), f),
+                )
+                computed = True
+            grids[w] = analysis.grid
+            spectra[w] = power
+            orders[w] = f.get("butterworth_order", BUTTERWORTH_ORDER)
+        return {"done": True, **recommend(spectra, orders, options, wn, grids)}
 
     @staticmethod
     def process_image(image, payload):
@@ -920,14 +1056,18 @@ class ProcessingState:
         r = payload["rolling"]
         mode = f.get("mode", "notch") if f.get("enabled", True) else "none"
         allowed_f = {
+            *ADAPTIVE_KEYS,
             "enabled",
             "mode",
             "centers",
+            "notches",
+            "axis",
             "sigma",
             "sigma_x",
             "sigma_y",
             "strength",
             "protect_radius",
+            "butterworth_cutoff",
             "cutoff_x",
             "cutoff_y",
             "pad_pixels",
@@ -936,8 +1076,17 @@ class ProcessingState:
         allowed_r = {
             "enabled",
             "radius",
+            "method",
+            "height_mode",
+            "height_percent",
+            "order",
+            "fitting",
+            "huber",
+            "iterations",
+            "tolerance",
             "kernel_height",
             "feature_polarity",
+            "reject_bright_outliers",
             "smooth_sigma",
             "pad_pixels",
             "min_background",
@@ -945,10 +1094,11 @@ class ProcessingState:
         }
         if set(f) - allowed_f or set(r) - allowed_r:
             raise ValueError("Unknown processing parameter.")
-        if mode not in {"notch", "lowpass", "combined", "none"}:
-            raise ValueError("Choose notch, lowpass, combined or none.")
+        if mode not in {*ADAPTIVE_MODES, "notch", "lowpass", "combined", "none"}:
+            raise ValueError("Choose a supported spatial Fourier filter.")
+        default_pad = ADAPTIVE_PAD if mode in ADAPTIVE_MODES else 0
         shared = {
-            "pad_pixels": integer(f.get("pad_pixels", 0), "Fourier padding"),
+            "pad_pixels": integer(f.get("pad_pixels", default_pad), "Fourier padding"),
             "preserve_mean": bool(f.get("preserve_mean", True)),
         }
         if mode == "none":
@@ -962,16 +1112,32 @@ class ProcessingState:
                 fy,
                 fx,
             )
+        elif mode in ADAPTIVE_MODES:
+            cutoff = (
+                float(f.get("butterworth_cutoff", BUTTERWORTH_CUTOFF))
+                if mode == "adaptive_butterworth"
+                else None
+            )
+            peaks = payload.get("_peaks")
+            if "_peaks" not in payload and f.get("profile") == "general":
+                _, peaks = BandAnalysis().plan({"current": image}, f, [])
+            opts = {**filter_options(f), **shared}
+            output = apply_adaptive_filter(image, cutoff=cutoff, peaks=peaks, context=payload.get("_context"), **opts)
+        elif mode in ("notch", "combined") and "notches" in f:
+            output = apply_notch_bank(image, f)
         elif mode == "combined":
             output = apply_fourier_combined_filter(
-                image, f.get("centers", []),
+                image,
+                f.get("centers", []),
                 sigma=float(f.get("sigma", 0.01)),
                 sigma_x=float(f.get("sigma_x", f.get("sigma", 0.01))),
                 sigma_y=float(f.get("sigma_y", f.get("sigma", 0.01))),
                 strength=float(f.get("strength", 0.9)),
                 protect_radius=float(f.get("protect_radius", 0.02)),
                 cutoff_x=float(f.get("cutoff_x", 0.15)),
-                cutoff_y=float(f.get("cutoff_y", 0.15)), **shared)
+                cutoff_y=float(f.get("cutoff_y", 0.15)),
+                **shared,
+            )
         elif mode == "lowpass":
             output = apply_fourier_lowpass_filter(
                 image,
@@ -1002,39 +1168,141 @@ class ProcessingState:
                 1.0,
             )
             return output, flat_output
-        flat_output = rolling_ball_flat_field(
+        if r.get("method") == "polynomial":
+            return output, configured_flat_field(output.filtered, r)
+        return output, configured_flat_field(
             output.filtered,
-            radius=integer(r.get("radius", 30), "Rolling-ball radius"),
-            kernel_height=float(r.get("kernel_height", 0.05)),
-            feature_polarity=r.get("feature_polarity", "dark"),
-            smooth_sigma=float(r.get("smooth_sigma", 1)),
-            pad_pixels=integer(r.get("pad_pixels", 0), "Rolling padding"),
-            min_background=float(r.get("min_background", 1e-6)),
-            reference_level=r.get("reference_level"),
+            {
+                **r,
+                "radius": integer(r.get("radius", 30), "Rolling-ball radius"),
+                "pad_pixels": integer(r.get("pad_pixels", 0), "Rolling padding"),
+            },
         )
-        return output, flat_output
+
+    def _progress_step(self, n, total):
+        if self.cancel_event.is_set():
+            raise InterruptedError(
+                "Cancelled. Committed processing results were not replaced."
+            )
+        self.set_progress(completed=n, total=total)
+
+    def spatial_job(self, payload, *, inspection=False):
+        self.require("cropped")
+        pat = payload["pattern"]
+        wn = integer(payload["wavenumber"], "Wavenumber")
+        image = self.crops[pat, wn]
+        self.cancel_event.clear()
+        self.set_progress(
+            status="Inspecting FFT" if inspection else "Validating",
+            unit="frames" if inspection else "trials",
+            started=time.monotonic(),
+            ended=None,
+            pattern=pat,
+            wavenumber=wn,
+            completed=0,
+            total=0,
+        )
+        try:
+            if inspection:
+                opts = payload["inspection"]
+                rows = self.qc[self.qc.wavenumber == wn].sort_values("frame")
+                if opts.get("source", "single") == "single":
+                    rows = rows[rows.pattern == pat]
+                else:
+                    start = integer(opts["start"], "Start")
+                    end = integer(opts["end"], "End")
+                    step = integer(opts["step"], "Step")
+                    if step < 1 or start > end:
+                        raise ValueError(
+                            "Choose an increasing frame range and positive step."
+                        )
+                    rows = rows[
+                        (rows.frame >= start)
+                        & (rows.frame <= end)
+                        & ((rows.frame - start) % step == 0)
+                    ]
+                if opts.get("exclude"):
+                    rows = rows[rows.frame_valid]
+                arrays = [self.crops[p, wn] for p in rows.pattern]
+                array, info = inspect_spectra(
+                    arrays, opts, lambda n: self._progress_step(n, len(arrays))
+                )
+                limits = (
+                    (0, 100)
+                    if opts["source"] == "persistence"
+                    else self.limits(
+                        [array],
+                        float(payload.get("low", 0)),
+                        float(payload.get("high", 100)),
+                    )
+                )
+                png, lo, hi = render_processing_png(array, payload, limits=limits)
+                result = {
+                    **info,
+                    "width": array.shape[1],
+                    "height": array.shape[0],
+                    "available": True,
+                    "png": base64.b64encode(png).decode(),
+                    "vmin": lo,
+                    "vmax": hi,
+                }
+            else:
+                settings = band_settings(resolved_parameters(payload), self.bands)[wn]
+                self._prepare_band(settings, payload, wn)
+                result = validate_injection(
+                    image,
+                    self._frame_settings(settings, (pat, wn)),
+                    payload["validation"],
+                    self.process_image,
+                    self._progress_step,
+                )
+            if self.cancel_event.is_set():
+                raise InterruptedError("Operation cancelled.")
+            self.set_progress(status="complete", ended=time.monotonic())
+            return result
+        except Exception:
+            self.set_progress(
+                status="cancelled" if self.cancel_event.is_set() else "failed",
+                ended=time.monotonic(),
+            )
+            raise
 
     def preview(self, payload):
         """Preview only the selected crop without changing committed processing state."""
         self.require("cropped")
         key = (payload["pattern"], integer(payload["wavenumber"], "Wavenumber"))
         image = self.crops[key]
-        output, flat = self.process_image(image, payload)
+        settings = band_settings(resolved_parameters(payload), self.bands)[key[1]]
+        detection = self._prepare_band(settings, payload, key[1])
+        settings = self._frame_settings(settings, key)
+        output, flat = self.process_image(image, settings)
         arrays = [image, output.filtered, flat.corrected]
         low, high = float(payload.get("low", 0)), float(payload.get("high", 100))
         if not 0 <= low < high <= 100:
             raise ValueError("Display percentiles must satisfy 0 <= low < high <= 100.")
+        # Only the active before/after pair shares a display scale. Legacy
+        # callers without a preview stage keep per-image percentile limits.
+        pair = {"fourier": (0, 1), "flat": (1, 2)}.get(payload.get("preview_stage"), ())
+        shared = self.limits([arrays[i] for i in pair], low, high) if pair else None
         cards = []
-        for title, array in zip(
-            ("Before processing", "After Fourier", "After rolling ball"), arrays
-        ):
-            card_payload = {**payload, "colorbar_zero": title in payload["colorbar_zero_titles"]} if "colorbar_zero_titles" in payload else payload
-            png, lo, hi = render_processing_png(array, card_payload, limits=self.limits([array], low, high))
+        titles = ("Before processing", "After Fourier", "After flat-field")
+        for i, (title, array) in enumerate(zip(titles, arrays)):
+            card_payload = (
+                {**payload, "colorbar_zero": title in payload["colorbar_zero_titles"]}
+                if "colorbar_zero_titles" in payload
+                else payload
+            )
+            if i in pair and payload.get("zero_pair"):
+                card_payload = {**card_payload, "colorbar_zero": True}
+            png, lo, hi = render_processing_png(
+                array, card_payload, limits=shared if i in pair else self.limits([array], low, high)
+            )
             cards.append(
                 {
                     "title": title,
                     "png": base64.b64encode(png).decode(),
-                    "width": array.shape[1], "height": array.shape[0],
+                    "width": array.shape[1],
+                    "height": array.shape[0],
                     "vmin": lo,
                     "vmax": hi,
                 }
@@ -1048,24 +1316,30 @@ class ProcessingState:
         )
         diagnostics = []
 
-        def diagnostic(title, array, scale, caption, available=True):
+        def diagnostic(title, array, scale, caption, available=True, role=None):
+            info = {"title": title, "available": available}
+            if role:
+                info["role"] = role
             if not available:
                 diagnostics.append(
                     {
-                        "title": title,
-                        "available": False,
-                        "caption": "Rolling ball is bypassed; no background was estimated.",
+                        **info,
+                        "caption": "Flat-field correction is bypassed; no background was estimated.",
                     }
                 )
                 return
-            card_payload = {**payload, "colorbar_zero": title in payload["colorbar_zero_titles"]} if "colorbar_zero_titles" in payload else payload
+            card_payload = (
+                {**payload, "colorbar_zero": title in payload["colorbar_zero_titles"]}
+                if "colorbar_zero_titles" in payload
+                else payload
+            )
             png, lo, hi = render_processing_png(array, card_payload, limits=scale)
             diagnostics.append(
                 {
-                    "title": title,
-                    "available": True,
+                    **info,
                     "png": base64.b64encode(png).decode(),
-                    "width": array.shape[1], "height": array.shape[0],
+                    "width": array.shape[1],
+                    "height": array.shape[0],
                     "vmin": lo,
                     "vmax": hi,
                     "caption": caption,
@@ -1077,12 +1351,14 @@ class ProcessingState:
             before,
             self.limits([before], low, high),
             "log(1 + FFT amplitude). Actual filtering FFT; no Hann window. " + axes,
+            role="fft-before",
         )
         diagnostic(
             "Fourier transmission mask",
             output.mask,
             (0.0, 1.0),
             "Transmission: 0 = rejected, 1 = retained. " + axes,
+            role="transmission",
         )
         diagnostic(
             "FFT after filtering",
@@ -1095,18 +1371,23 @@ class ProcessingState:
             "Signal removed by Fourier: input − filtered",
             output.removed,
             (-removed_bound, removed_bound),
-            "Signed signal removed by the current Fourier filter. Updates when notches or widths change; combined mode includes low-pass removal. May include specimen detail.",
+            "Input minus filtered image. Check for lost specimen detail.",
+            role="removed",
         )
-        enabled = bool(payload["rolling"].get("enabled", True))
+        enabled = bool(settings["rolling"].get("enabled", True))
+        polynomial = settings["rolling"].get("method") == "polynomial"
         diagnostic(
-            "Estimated rolling-ball background",
+            "Polynomial background"
+            if polynomial
+            else "Estimated rolling-ball background",
             flat.background,
             self.limits([flat.background], low, high),
             "Estimated illumination field (input signal units). Correction divides by this field and rescales; it is not subtracted.",
             enabled,
+            role="background",
         )
         diagnostic(
-            "Rolling-ball correction gain",
+            "Flat-field gain" if polynomial else "Rolling-ball correction gain",
             flat.gain,
             self.limits([flat.gain], low, high),
             "Gain = reference level / background. Corrected signal = input signal × gain.",
@@ -1116,12 +1397,48 @@ class ProcessingState:
         finite = removed[np.isfinite(removed)]
         bound = max(float(np.max(np.abs(finite))) if finite.size else 0.0, 1e-12)
         diagnostic(
-            "Rolling-ball difference: input − corrected",
+            "Flat-field difference: input − corrected"
+            if polynomial
+            else "Rolling-ball difference: input − corrected",
             removed,
             (-bound, bound),
             "Signed change in signal, distinct from the estimated illumination background.",
         )
+        if flat.weights is not None:
+            residual = output.filtered - flat.background
+            limit = max(float(np.max(abs(residual))), 1e-12)
+            diagnostic(
+                "Fit residual",
+                residual,
+                (-limit, limit),
+                "Post-Fourier signal minus fitted surface.",
+            )
+            diagnostic(
+                "Fit weights",
+                flat.weights,
+                (0.0, 1.0),
+                "Small weights reduce influence. OLS uses all pixels equally.",
+            )
+        peak_info = None
+        if output.adaptive_mask is not None:
+            diagnostic(
+                "Adaptive transmission", output.adaptive_mask, (0., 1.),
+                "Peak suppression alone. " + axes, role="aps-mask",
+            )
+        if detection is not None:
+            diagnostic(
+                "Detection spectrum", detection.image, self.limits([detection.image], low, high),
+                "Normalized Hann-windowed magnitude, log scale.", role="peak-map",
+            )
+            peak_info = {
+                "anchors": detection.frames, "pattern": detection.anchor,
+                "fy": detection.fy, "fx": detection.fx, "peaks": settings["_peaks"],
+            }
+        metrics = spatial_diagnostics(image, output, flat, settings)
         return {
+            "metrics": metrics,
+            "peak_info": peak_info,
+            "real_margins": asdict(settings["_context"][0]) if settings.get("_context") else None,
             "images": cards,
             "diagnostics": diagnostics,
             "version": self.version,
@@ -1135,19 +1452,39 @@ class ProcessingState:
         started = result.pop("started", None)
         ended = result.pop("ended", None)
         result["elapsed_seconds"] = (ended or time.monotonic()) - started if started else 0
+        timing = result.pop("inference_started", None)
+        if timing and result.get("phase") == "segment":
+            done = result["completed"] - result["cached"]
+            if done > 0:
+                elapsed = (ended or time.monotonic()) - timing
+                result["remaining_seconds"] = elapsed * (result["total"] - result["completed"]) / done
         return result
 
     def set_progress(self, **values):
         with self.progress_lock:
+            if "started" in values:
+                self.progress = {}
             self.progress.update(values)
 
     def process(self, payload):
-        self.set_progress(status="running", unit="files", completed=0, total=len(self.crops),
-                          pattern=None, wavenumber=None, started=time.monotonic(), ended=None)
+        self.cancel_event.clear()
+        self.set_progress(
+            status="running",
+            unit="files",
+            completed=0,
+            total=len(self.crops),
+            pattern=None,
+            wavenumber=None,
+            started=time.monotonic(),
+            ended=None,
+        )
         try:
             result = self._process_batch(payload)
         except Exception:
-            self.set_progress(status="failed", ended=time.monotonic())
+            self.set_progress(
+                status="cancelled" if self.cancel_event.is_set() else "failed",
+                ended=time.monotonic(),
+            )
             raise
         self.set_progress(status="complete", ended=time.monotonic())
         return result
@@ -1155,14 +1492,19 @@ class ProcessingState:
     def _process_batch(self, payload):
         self.require("cropped")
         payload = resolved_parameters(payload)
-        f, r = payload["fourier"], payload["rolling"]
+        settings = band_settings(payload, self.bands)
         ff, flat = {}, {}
+        for wn in self.bands:
+            self._prepare_band(settings[wn], payload, wn, batch=True)
         for index, (key, image) in enumerate(self.crops.items()):
             self.set_progress(pattern=key[0], wavenumber=key[1])
-            ff[key], flat[key] = self.process_image(image, payload)
-            self.set_progress(completed=index + 1)
+            frame = self._frame_settings(settings[key[1]], key)
+            result, flat[key] = self.process_image(image, frame)
+            # The separate APS mask is only needed during preview.
+            ff[key] = replace(result, adaptive_mask=None)
+            self._progress_step(index + 1, len(self.crops))
         self.ff, self.flat = ff, flat
-        self.parameters = json.loads(json.dumps({"fourier": f, "rolling": r}))
+        self.parameters = json.loads(json.dumps(payload))
         self.clear_absorbance()
         self.stage = "processed"
         self.version += 1
@@ -1179,20 +1521,172 @@ class ProcessingState:
             ],
         }
 
-    def calculate(self, payload, *, saved_pixels=None):
+    def robust_options(self, payload):
+        default = [wn for wn in (1555, 1658) if wn in self.bands] or [next(iter(self.mapping))]
+        requested = payload.get("selection_bands", default)
+        if not isinstance(requested, list) or len(requested) not in (1, 2):
+            raise ValueError("Choose one reference band or the 1555 + 1658 pair.")
+        bands = [integer(w, "Reference band") for w in requested]
+        if not set(bands) <= set(self.bands) or (len(bands) == 2 and sorted(bands) != [1555, 1658]):
+            raise ValueError("Choose an available reference band or the 1555 + 1658 pair.")
+        minimum = integer(payload.get("minimum_pixels", 25), "Minimum reference pixels")
+        polarity = payload.get("polarity", "bright")
+        if minimum < 1 or polarity not in ("bright", "dark"):
+            raise ValueError("Check reference polarity and minimum pixel count.")
+        exclude = payload.get("exclude_interiors", True)
+        closing = integer(payload.get("closing_radius", 2), "Closing radius")
+        margin = integer(payload.get("boundary_margin", 2), "Cell boundary margin")
+        if not isinstance(exclude, bool):
+            raise ValueError("Exclude cell interiors must be boolean.")
+        if not 0 <= closing <= 64 or not 0 <= margin <= 64:
+            raise ValueError("Closing radius and boundary margin must be between 0 and 64 pixels.")
+        return {"selection_bands": bands, "polarity": polarity, "minimum_pixels": minimum,
+                "exclude_interiors": exclude, "closing_radius": closing, "boundary_margin": margin}
+
+    def cellpose_options(self, payload):
+        options = self.robust_options(payload)
+        options.pop("closing_radius")
+        options.pop("exclude_interiors")
+        options.update(model=payload.get("model", "cpsam_v2"), device=payload.get("device", "auto"),
+                       diameter=float(payload.get("diameter", 0)),
+                       flow_threshold=float(payload.get("flow_threshold", 0.4)),
+                       cellprob_threshold=float(payload.get("cellprob_threshold", 0)),
+                       min_size=integer(payload.get("min_size", 15), "Minimum cell area"))
+        if options["model"] not in ("cpsam_v2", "cpsam") or options["device"] not in ("auto", "cpu"):
+            raise ValueError("Invalid Cellpose model or device.")
+        if (not all(math.isfinite(options[k]) for k in ("diameter", "flow_threshold", "cellprob_threshold"))
+                or (options["diameter"] != 0 and options["diameter"] < 1)
+                or options["min_size"] < 1 or options["flow_threshold"] < 0):
+            raise ValueError("Check Cellpose diameter, thresholds and minimum area.")
+        return options
+
+    @contextmanager
+    def _segment_references(self, patterns, options):
+        # Invalidate predictions on inference changes, but reuse them for a
+        # different reference statistic, search rectangle or boundary margin.
+        config = tuple(options[k] for k in ("model", "device", "diameter", "min_size",
+                                           "flow_threshold", "cellprob_threshold", "polarity"))
+        if config != self._cellpose_config:
+            self._cellpose_cache.clear()
+            self._cellpose_config = config
+        keys = [(p, w) for p in patterns for w in options["selection_bands"]]
+        missing = [key for key in keys if key not in self._cellpose_cache]
+        cached = len(keys) - len(missing)
+        self.cancel_event.clear()
+        self.set_progress(status="Loading Cellpose-SAM", phase="load", unit="images",
+                          completed=cached, cached=cached, total=len(keys),
+                          started=time.monotonic(), ended=None)
+        try:
+            for index, key in enumerate(missing, cached):
+                pattern, wn = key
+                self.set_progress(pattern=pattern, wavenumber=wn)
+                self._progress_step(index, len(keys))
+
+                def ready(position=index):
+                    self._progress_step(position, len(keys))
+                    if position == cached:
+                        self.set_progress(status="Segmenting cells", phase="segment",
+                                          inference_started=time.monotonic())
+
+                try:
+                    frame = cellpose_input(self.flat[key].corrected, options["polarity"])
+                    labels = cellpose_runner.segment(frame, options, ready)
+                except (ValueError, FileNotFoundError) as exc:
+                    raise ValueError(f"{pattern} · {wn} cm⁻¹: {exc}") from exc
+                if not np.any(labels):
+                    raise ValueError(f"{pattern} · {wn} cm⁻¹: No cells detected. Check the image, "
+                                     "adjust Cellpose settings, choose another band or use a manual ROI.")
+                self._cellpose_cache[key] = instance_coverage(labels)
+                self._progress_step(index + 1, len(keys))
+            self.set_progress(status="Selecting reference pixels", phase="reference",
+                              completed=0, total=len(patterns), unit="patterns", pattern=None)
+            yield
+        except Exception:
+            self.set_progress(status="cancelled" if self.cancel_event.is_set() else "failed",
+                              phase="done", ended=time.monotonic())
+            raise
+        else:
+            self.set_progress(status="complete", phase="done", ended=time.monotonic())
+
+    def _coverage(self, pattern, options):
+        return cellpose_geometry([self._cellpose_cache[pattern, wn] for wn in options["selection_bands"]],
+                                 options["boundary_margin"])
+
+    def robust_pixels(self, pattern, options, search_roi, masks):
+        images = {wn: self.flat[pattern, wn].corrected for wn in self.bands}
+        try:
+            if "model" in options:
+                masks.update(self._coverage(pattern, options))
+                return robust_reference(images, options["selection_bands"], search_roi,
+                                        options["polarity"], options["minimum_pixels"], coverage=masks)
+            return robust_reference(images, options["selection_bands"], search_roi,
+                                    options["polarity"], options["minimum_pixels"],
+                                    exclude_interiors=options["exclude_interiors"],
+                                    closing_radius=options["closing_radius"],
+                                    boundary_margin=options["boundary_margin"], masks=masks)
+        except ValueError as exc:
+            raise ValueError(f"{pattern}: {exc}") from exc
+
+    def calculate(self, payload, *, saved_pixels=None, saved_masks=None):
         self.require("processed")
+        if payload.get("method") != "cellpose" or saved_pixels is not None:
+            return self._calculate(payload, saved_pixels, saved_masks)
+        with self._segment_references(self.patterns, self.cellpose_options(payload)):
+            return self._calculate(payload, None, None)
+
+    def _calculate(self, payload, saved_pixels, saved_masks):
         method = payload.get("method", "roi")
-        if method not in {"roi", "brightest", "darkest"}:
+        if method not in {"roi", "brightest", "darkest", "robust", "cellpose"}:
             raise ValueError("Unknown analyte-free reference method.")
         roi = roi_from(payload["roi"]) if method == "roi" else None
-        count = integer(payload.get("count", 1), "Analyte-free pixel count") if method != "roi" else None
+        count = integer(payload.get("count", 1), "Analyte-free pixel count") if method in {"brightest", "darkest"} else None
+        statistic = payload.get("statistic", "median" if method in ("robust", "cellpose") else "mean")
+        selection = {"method": method}
+        if "statistic" in payload or method in ("robust", "cellpose"):
+            selection["statistic"] = statistic
+        warnings = {}
         absorbance, baselines, records = {}, {}, []
         selections = {}
         reference_bands = {}
         pattern_pixels = {}
+        pattern_masks = {}
         search_roi = roi_from(payload["search_roi"]) if payload.get("search_roi") else None
-        if method != "roi":
+        if method in ("robust", "cellpose"):
+            if method == "robust" and saved_pixels is not None and "exclude_interiors" not in payload:
+                payload = {**payload, "exclude_interiors": False}
+            selection.update(self.cellpose_options(payload) if method == "cellpose" else self.robust_options(payload))
+            bands = selection["selection_bands"]
+            for index, pattern in enumerate(self.patterns):
+                if method == "cellpose" and saved_pixels is None:
+                    self._progress_step(index, len(self.patterns))
+                    self.set_progress(pattern=pattern, wavenumber=None)
+                reference_bands[pattern] = bands[0] if len(bands) == 1 else "1555 + 1658"
+                masks = {}
+                if saved_pixels is None:
+                    pixels, warning = self.robust_pixels(pattern, selection, search_roi, masks)
+                    if warning:
+                        warnings[pattern] = warning
+                else:
+                    key = (pattern, bands[0])
+                    pixels = coordinates(saved_pixels[key], self.flat[key].corrected.shape)
+                    if len(pixels) < selection["minimum_pixels"]:
+                        raise ValueError("Saved mask has fewer than the minimum reference pixels.")
+                    if pattern in payload.get("warnings", {}):
+                        warnings[pattern] = payload["warnings"][pattern]
+                    if selection.get("exclude_interiors"):
+                        if not saved_masks or pattern not in saved_masks:
+                            raise ValueError(f"Missing saved cell masks for {pattern}.")
+                        masks = cell_geometry(saved_masks[pattern], selection["closing_radius"],
+                                              selection["boundary_margin"])
+                        if masks["cell_exclusion_mask"][tuple(pixels.T)].any():
+                            raise ValueError(f"Saved reference overlaps excluded cells for {pattern}.")
+                if masks:
+                    pattern_masks[pattern] = masks
+                pattern_pixels[pattern] = pixels
+            selection["warnings"] = warnings
+        elif method != "roi":
             requested = payload.get("reference_bands", {})
+            selection.update(count=count, reference_bands=reference_bands)
             for pattern in self.patterns:
                 wn = integer(requested.get(pattern, self.bands[0]), "Reference wavenumber")
                 if (pattern, wn) not in self.flat:
@@ -1205,7 +1699,13 @@ class ProcessingState:
                 else:
                     pattern_pixels[pattern] = coordinates(saved_pixels[(pattern, wn)],
                                                           self.flat[(pattern, wn)].corrected.shape, count)
-        for key, flat in self.flat.items():
+        if method == "cellpose" and saved_pixels is None:
+            self.set_progress(status="Calculating absorbance", phase="absorbance", completed=0,
+                              total=len(self.flat), unit="images")
+        for index, (key, flat) in enumerate(self.flat.items()):
+            if method == "cellpose" and saved_pixels is None:
+                self._progress_step(index, len(self.flat))
+                self.set_progress(pattern=key[0], wavenumber=key[1])
             if method == "roi":
                 reference = crop_image(flat.corrected, roi)
                 yy, xx = np.mgrid[roi.y_min : roi.y_max, roi.x_min : roi.x_max]
@@ -1228,7 +1728,8 @@ class ProcessingState:
                 raise ValueError(
                     f"Analyte-free selection contains invalid signal at {key}. Select another reference."
                 )
-            r0 = float(np.mean(reference))
+            pattern_pixels[key[0]] = pixels
+            r0 = reference_statistic(reference, statistic)
             a = calculate_absorbance(flat.corrected, r0)
             absorbance[key] = a
             selections[key] = pixels
@@ -1238,6 +1739,8 @@ class ProcessingState:
                     "wavenumber": key[1],
                     "method": method,
                     "reference_wavenumber": reference_bands.get(key[0]),
+                    "statistic": statistic,
+                    "reference_warning": warnings.get(key[0], ""),
                     "pixel_count": int(pixels.shape[0]),
                     "r0": r0,
                     "reference_mean_absorbance": float(
@@ -1245,11 +1748,13 @@ class ProcessingState:
                     ),
                 }
             )
-        self.r0_roi, self.r0_selection, self.r0_pixels = (
-            roi,
-            {"method": method, **({"count": count, "reference_bands": reference_bands} if count is not None else {})},
-            selections,
-        )
+        ordered = self.qc.sort_values("frame").pattern.drop_duplicates().tolist()
+        enabled = {w: refs for w, refs in self.mapping.items() if self.baseline_enabled[w]}
+        temporal_qc(records, pattern_pixels, ordered, next(iter(absorbance.values())).shape, enabled)
+        if method == "cellpose" and saved_pixels is None:
+            self._progress_step(len(self.flat), len(self.flat))
+        self.r0_roi, self.r0_selection, self.r0_pixels = roi, selection, selections
+        self.r0_masks = pattern_masks
         if search_roi is not None and method != "roi":
             self.r0_selection["search_roi"] = asdict(search_roi)
         self.absorbance, self.baselines, self.r0_records = (
@@ -1552,26 +2057,56 @@ class ProcessingState:
                 extra["analyte_free_roi"] = asdict(self.r0_roi)
             else:
                 extra["cell_free_pixels"] = self.r0_pixels[key].tolist()
-        if kind == "rolling" and payload.get("r0_method") in {
-            "brightest",
-            "darkest",
-        }:
-            wn = integer(payload.get("r0_reference_band", self.bands[0]), "Reference wavenumber")
-            if (key[0], wn) not in self.flat:
-                raise ValueError("Choose a processed reference wavenumber.")
-            pixels = select_cell_free_pixels(
-                self.flat[(key[0], wn)].corrected,
-                payload["r0_method"], payload.get("r0_count", 1),
-                roi_from(json.loads(payload["r0_search_roi"])) if payload.get("r0_search_roi") else None
-            )
-            extra["reference_wavenumber"] = wn
-            reference = array[pixels[:, 0], pixels[:, 1]]
-            if not np.isfinite(reference).all() or (reference <= 0).any():
-                raise ValueError("Selected reference positions contain invalid signal in this band.")
-            extra["cell_free_pixels"] = pixels.tolist()
-            extra["cell_free_r0"] = float(
-                np.mean(array[pixels[:, 0], pixels[:, 1]])
-            )
+        method = payload.get("r0_method")
+        if kind == "rolling" and method in ("cellpose", "robust", "saved", "brightest", "darkest", "rectangle"):
+            search = roi_from(json.loads(payload["r0_search_roi"])) if payload.get("r0_search_roi") else None
+            statistic = payload.get("r0_statistic", "median" if method in ("robust", "cellpose") else "mean")
+            masks = {}
+            try:
+                if method == "saved":
+                    masks = self.r0_masks.get(key[0], {})
+                    self.require("absorbed")
+                    pixels = self.r0_pixels[key]
+                    row = next(r for r in self.r0_records if (r["pattern"], r["wavenumber"]) == key)
+                    statistic = row["statistic"]
+                    extra.update(reference_wavenumber=row["reference_wavenumber"],
+                                 reference_warning=row["reference_warning"])
+                elif method in ("robust", "cellpose"):
+                    settings = json.loads(payload.get("r0_options", "{}"))
+                    if method == "cellpose":
+                        opts = self.cellpose_options(settings)
+                        with self._segment_references([key[0]], opts):
+                            pixels, warning = self.robust_pixels(key[0], opts, search, masks)
+                            self._progress_step(1, 1)
+                    else:
+                        opts = self.robust_options(settings)
+                        pixels, warning = self.robust_pixels(key[0], opts, search, masks)
+                    extra.update(reference_wavenumber=" + ".join(map(str, opts["selection_bands"])),
+                                 reference_warning=warning)
+                elif method == "rectangle":
+                    if search is None:
+                        raise ValueError("Draw a reference rectangle.")
+                    crop_image(array, search, copy=False)
+                    yy, xx = np.mgrid[search.y_min:search.y_max, search.x_min:search.x_max]
+                    pixels = np.column_stack((yy.ravel(), xx.ravel()))
+                else:
+                    wn = integer(payload.get("r0_reference_band", self.bands[0]), "Reference wavenumber")
+                    if (key[0], wn) not in self.flat:
+                        raise ValueError("Choose a processed reference wavenumber.")
+                    pixels = select_cell_free_pixels(self.flat[key[0], wn].corrected, method,
+                                                     payload.get("r0_count", 1), search)
+                    extra["reference_wavenumber"] = wn
+                reference = array[tuple(pixels.T)]
+                extra.update(cell_free_r0=reference_statistic(reference, statistic),
+                             reference_statistic=statistic, reference_count=len(pixels))
+                if method != "rectangle" and not (method == "saved" and self.r0_roi is not None):
+                    extra["cell_free_pixels"] = pixels.tolist()
+            except ValueError as exc:
+                if method not in ("robust", "cellpose", "rectangle"):
+                    raise
+                # Keep the image available for drawing a new search rectangle.
+                extra["reference_warning"] = str(exc)
+            extra.update(cell_overlay(masks))
         png, lo, hi = render_processing_png(
             array, payload,
             low=low,
@@ -1720,12 +2255,16 @@ class ProcessingState:
     def applied_state(self):
         saved = self._applied_configuration
         meta = saved['configuration']
+        gold = {k:v for k,v in meta.get("gold_config",{}).items()
+                if k not in ("rois","overrides","reference_pattern","manual_sides")}
+        if gold.get("method") in ("manual", "automatic"):
+            gold.update(tracking="auto", selection="independent",
+                        reference_pattern=self.patterns[0], reference_band=self.bands[0])
         return {**self.restored_state(), 'applied_settings': True,
                 'has_gold': meta['has_gold_patch_reference'], 'n_pixels': meta['n_reference_pixels'] or 0,
-                'gold_config': {k:v for k,v in meta.get("gold_config",{}).items()
-                                if k not in ("rois","overrides","reference_pattern")},
+                'gold_config': gold,
                 'qc_settings': meta['qc_settings'], 'parameters': saved['processing'],
-                'r0_selection': {k: v for k, v in meta['cell_free_selection'].items() if k in ('method', 'count')},
+                'r0_selection': {k: v for k, v in meta['cell_free_selection'].items() if k in ('method', 'count', 'statistic', 'polarity', 'minimum_pixels', 'selection_bands', 'exclude_interiors', 'closing_radius', 'boundary_margin', 'model', 'device', 'diameter', 'min_size', 'flow_threshold', 'cellprob_threshold')},
                 'discovery': self.discovery_state()}
 
     def restored_state(self):
@@ -1750,7 +2289,7 @@ class ProcessingState:
             "gold_config": self.gold_config,
             "gold_positions": self.gold_positions,
             "gold_statistics": [{"pattern":p,"wavenumber":w,**stats} for (p,w),stats in self.gold_stats.items()],
-            "absorbance_formula": "-log10(corrected signal / mean(analyte-free corrected signal))",
+            "absorbance_formula": f"-log10(corrected signal / {self.r0_selection.get('statistic', 'mean')}(analyte-free corrected signal))",
             "centers_and_references": self.mapping,
             "baseline_enabled": self.baseline_enabled,
             "patterns": self.patterns,
@@ -1791,11 +2330,32 @@ class ProcessingState:
             if options["tables"] and self.gold_stats:
                 rows = [{"pattern":p,"wavenumber":w,"region":side,**values}
                         for (p,w),stats in self.gold_stats.items() for side,values in stats.items()]
-                z.writestr("gold_statistics.csv",pd.DataFrame(rows).to_csv(index=False))
+                z.writestr(
+                    "gold_statistics.csv", pd.DataFrame(rows).to_csv(index=False)
+                )
             if options["tables"]:
                 z.writestr("quality_control.csv", self.qc.to_csv(index=False))
+                rows = [
+                    {
+                        "pattern": p,
+                        "wavenumber": w,
+                        "iterations": v.iterations,
+                        "converged": v.converged,
+                        "effective_height": v.effective_height,
+                        "bright_outliers_replaced": v.bright_outliers_replaced,
+                        "gain_min": np.nanmin(v.gain),
+                        "gain_max": np.nanmax(v.gain),
+                        "invalid_pixels": int((~v.valid_mask).sum()),
+                    }
+                    for (p, w), v in self.flat.items()
+                ]
+                z.writestr(
+                    "flat_field_diagnostics.csv", pd.DataFrame(rows).to_csv(index=False)
+                )
             if options["tables"]:
-                z.writestr("r0_summary.csv", pd.DataFrame(self.r0_records).to_csv(index=False))
+                z.writestr(
+                    "r0_summary.csv", pd.DataFrame(self.r0_records).to_csv(index=False)
+                )
             if options["tables"] and self.cnr_records:
                 z.writestr(
                     "cnr_summary.csv",
@@ -1803,24 +2363,12 @@ class ProcessingState:
                 )
             for key in self.crops:
                 folder = f"{key[0]}/{key[1]}cm-1"
-                arrays = self.stage_arrays(key)
+                arrays = result_arrays(self, key)
                 if self.has_gold:
                     gold_coordinates = io.StringIO()
                     np.savetxt(gold_coordinates, self.gold_pixels[key], fmt="%d", delimiter=",", header="y_full_raw,x_full_raw", comments="")
                     z.writestr(f"{folder}/{result_filename('gold_reference_pixels')}", gold_coordinates.getvalue())
-                arrays.update(
-                    {
-                        "fourier_mask": self.ff[key].mask,
-                        "background": self.flat[key].background,
-                        "gain": self.flat[key].gain,
-                        "flat_valid_mask": self.flat[key].valid_mask.astype(int),
-                        "cell_free_pixel_mask": np.zeros(
-                            self.crops[key].shape, dtype=int
-                        ),
-                    }
-                )
                 pixels = self.r0_pixels[key]
-                arrays["cell_free_pixel_mask"][pixels[:, 0], pixels[:, 1]] = 1
                 coordinates = io.StringIO()
                 np.savetxt(
                     coordinates,
@@ -1831,11 +2379,6 @@ class ProcessingState:
                     comments="",
                 )
                 z.writestr(f"{folder}/{result_filename('cell_free_pixels')}", coordinates.getvalue())
-                if key in self.baselines:
-                    arrays["linear_baseline"] = self.baselines[key].baseline
-                    arrays["baseline_valid_mask"] = self.baselines[
-                        key
-                    ].valid_mask.astype(int)
                 for name, array in arrays.items():
                     if array is not None and (name in options["stages"] or (options["auxiliary"] and name in AUXILIARY)):
                         output = io.StringIO()
@@ -1933,7 +2476,7 @@ class ComparisonSession:
                     **dataset.status(), "parameters": dataset.parameters,
                     "n_pixels": getattr(dataset, "n_pixels", None),
                     "gold_config": {k:v for k,v in dataset.gold_config.items()
-                                    if k not in ("rois","overrides","reference_pattern","reference_band")},
+                                    if k not in ("rois","overrides","reference_pattern","reference_band","manual_sides")},
                     "qc_settings": getattr(dataset, "qc_settings", {}),
                     "cnr": dataset.cnr_records, "cnr_rois": dataset.cnr_rois})
         return result
@@ -1976,6 +2519,8 @@ class Handler(BaseHTTPRequestHandler):
         assets = {
             "/": ("index.html", "text/html; charset=utf-8"),
             "/lifecycle.js": ("lifecycle.js", "text/javascript; charset=utf-8"),
+            "/spatial.js": ("spatial.js", "text/javascript; charset=utf-8"),
+            "/adaptive.js": ("adaptive.js", "text/javascript; charset=utf-8"),
             "/gold.js": ("gold.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/styles.css": ("styles.css", "text/css; charset=utf-8"),
@@ -2105,12 +2650,19 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/datasets/remove":
                 return self.json(COMPARISON.remove(payload))
             session = COMPARISON.get(parse_qs(url.query).get("dataset", ["default"])[0])
+            if url.path in ("/api/cancel-spatial", "/api/cancel-reference"):
+                session.cancel_event.set()
+                return self.json({"requested": True})
             if url.path == "/api/export-video":
                 with session.lock:
                     video = session.last_video
                     if not video or video['video_id'] != payload.get('video_id') or video['version'] != session.version:
                         raise ValueError("Rebuild the current video before exporting.")
-                data = encode_video(video, float(payload['fps']), payload['labels'])
+                data = encode_video(
+                    video, float(payload['fps']), payload['labels'],
+                    flip_horizontal=payload.get('flip_horizontal', False),
+                    flip_vertical=payload.get('flip_vertical', False),
+                )
                 return self.send(data, "video/mp4")
             routes = {
                 "/api/discover": session.discover,
@@ -2125,7 +2677,10 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/crop": session.crop,
                 "/api/crop-preview": session.crop_plan,
                 "/api/process": session.process,
+                "/api/inspect-fft": lambda p: session.spatial_job(p, inspection=True),
+                "/api/validate-spatial": session.spatial_job,
                 "/api/preview": session.preview,
+                "/api/recommend-cutoff": session.cutoff_recommendation,
                 "/api/calculate": session.calculate,
                 "/api/baseline": session.correct_baseline,
                 "/api/cnr": session.cnr,

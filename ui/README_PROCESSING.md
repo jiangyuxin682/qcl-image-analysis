@@ -4,7 +4,11 @@ For first-time users, follow the [macOS / Windows installation guide](INSTALLATI
 for Python 3.12, virtual environments, dependencies, launch commands and FFmpeg.
 Then follow the [step-by-step user guide](QUICKSTART.md) for the current ten-section
 interface. Both guides use English explanations and the exact UI labels.
-This page is the detailed technical reference.
+This page is the detailed technical reference. See the [printable overview](../output/pdf/QCL_processing_review.pdf) for a six-page walkthrough.
+
+The default [Cellpose-SAM selection](#section-6-reference-selection-and-temporal-checks)
+uses a [second Python environment](INSTALLATION.md#cellpose-setup).
+Threshold-based **Robust automatic** and rectangular selection work with the core installation.
 
 Use the single Fork/Clone installation workflow linked above. After setup,
 launch from the project root with `.venv/bin/python ui/app_processing.py` on
@@ -112,25 +116,23 @@ medium temperature statistics when smoothing is enabled.
    bracket the center and exclude the center itself. The union of all center
    and reference bands is the processing set. Select one or more complete
    patterns; missing-band patterns are shown and cannot be selected.
-3. **Calculate reflectance** with a manual gold rectangle (default), editable
-   automatic detection or the legacy global brightest-N method. The default
-   ROI reference is the median. Inspect raw pixels and statistics before
-   committing. With no gold, continue directly with raw intensity.
-4. Draw the base on-MS rectangle. Preview the fixed crop, use Section 3 shifts
-   as suggestions, or track gold independently. Review each pattern and adjust
-   its X/Y offsets if needed. The crop size stays fixed across all images.
-5. Optionally apply paired Gaussian notches or an elliptical Gaussian low-pass,
-   then rolling-ball multiplicative flat-field correction to every selected image.
-   Both enable switches default off; commit **Process all involved bands** even
-   when both are disabled. Parameter meanings appear next to the
-   controls. Inspection-window settings affect only the spectrum preview.
-6. Choose a shared rectangular analyte-free ROI, or select a fixed number of the
-   brightest or darkest valid pixels in a chosen reference band for each pattern.
-   All bands within that pattern share those coordinates and calculate their
-   own reference mean from their own corrected signal values. With gold,
-   A = −log10(R_corrected / R0); without gold,
-   A = −log10(I_corrected / I_bg). No reflectance array is created without gold.
-   Thin cyan crosses identify the selected positions in the current preview. Each
+3. Inspect the automatically detected gold strip and tracking summary.
+   Adjust the ROI if needed. Click **Calculate reflectance**, review the
+   reference plots, then **Continue to on-MS region**. Without a gold patch,
+   choose **No** and continue with raw intensity.
+4. Draw the on-MS rectangle or enter its coordinates on any preview pattern and click **Crop**.
+   The rectangle automatically follows Section 3 gold shifts. With no
+   measured gold shifts, the same rectangle is used for all patterns.
+5. Optionally apply adaptive grid suppression or Gaussian filters,
+   then polynomial or rolling-ball flat-field correction to every selected image.
+   Both switches default off. Click **Process all bands** to apply the settings
+   or **Continue without correction** to keep the cropped input unchanged.
+6. Choose **Cellpose-SAM + robust selection**, **Robust automatic**, a shared rectangular ROI, or the brightest
+   or darkest N pixels in a reference band. Automatic modes select independently
+   for each pattern. All bands within each pattern use the same coordinates.
+   Each image computes its own reference from corrected values. With gold,
+   A = −log10(R_corrected / R0). Without gold, A = −log10(I_corrected / I_bg).
+   Cyan overlays identify the selected positions in the current preview. Each
    image gets its own R0 and absorbance. Baseline correction is calculated
    separately in Section 7. Two references interpolate; more fit least squares.
 7. Calculate baseline correction separately, compare absorbance before and after
@@ -162,93 +164,359 @@ when available, with modification-time fallback recorded.
 
 ### Gold normalization and horizontal tracking
 
-Choose **Left**, **Right** (default) or **Both**. Drag on the raw image or
-enter half-open full-image bounds. For two patches, switch **Draw / edit**
-between left and right. The rectangles must be separate and ordered.
-**Detect gold** proposes rectangles on the displayed raw image. It uses
-a lightly smoothed copy, several brightness thresholds and connected components.
-It looks for a bright strip in the requested half of the image, favors a width
-near 15 px, and applies an adjustable inset (default 3 px on each edge). There is no fixed
-MS gap or full-height requirement. Review overlays for other bright features,
-tilt or weak edges. You can replace any suggestion by drawing a rectangle.
+The default is **Yes** with the **Right** patch. Choose **Left** or **Both**
+for other designs. The base ROI is detected on the first selected
+pattern at the lowest included wavenumber, including baseline reference bands.
+Gold tracking shows this fixed reference even when the preview changes.
+For example, 1085 cm⁻¹ with references 1070 and 1100 cm⁻¹ uses 1070 cm⁻¹
+for tracking. Each image still has its own normalization signal.
+Detection uses a lightly smoothed copy and several brightness thresholds.
+It measures left and right edges along each row, rejects irregular spans
+and fits a straight centerline. It favors strips about 15 px wide in the
+requested half. Candidates must be at least 12 pixels tall, span at least
+10% of the image height and be at least twice as tall as their typical
+row width. The gap and strip height can vary. Weak contrast or competing
+strips of similar quality prompt manual selection.
 
-All reference values use unsmoothed raw data. Each full image is divided by
-its own positive, finite reference. Display limits have no effect.
+The default inset is 3 px on each side. A tilted strip has a parallelogram
+outline. Its X limits describe the middle of the selected height. The signed
+angle is measured from vertical, positive when X increases down the image.
+Each row is shifted by the nearest integer pixel according to the fitted
+slope. The selected-pixel overlay shows the exact raw pixel coordinates.
+The original intensities are sampled without rotation or interpolation.
+
+Inspect the overlay before proceeding. Drag on the raw image or enter
+half-open full-image bounds to replace the automatic outline with a
+rectangle. **Restore automatic ROI** restores the detected shape. For two patches, switch **Draw / edit** between
+left and right. The rectangles must be separate and ordered. A manual
+rectangle takes priority over detection. Changing the preview pattern or band
+leaves the reference unchanged.
+
+**Automatic X** aligns the rows along the fitted slope before comparing
+median column profiles and their flanks by normalized correlation at the
+reference band. The tilt stays fixed while X changes across patterns. It rejects weak or ambiguous
+matches, excessive shifts and side disagreement above 3 px. Tracking starts
+automatically. Each pattern shares its horizontal displacement across bands.
+There is no automatic Y shift. The tracking summary reports the number of
+valid positions, shift range, manual adjustments and failures. **Passed**
+indicates valid positions. Check visually that they cover the gold strip.
+
+Click a failed pattern to adjust its rectangle. **View tracking details**
+shows Δx versus pattern and a clickable list of positions. A manual shift
+uses the rounded mean change in horizontal ROI centers. **Restore automatic ROI**
+on a non-reference pattern removes its override. On the reference pattern it
+detects the base again and retracks the other patterns, keeping their manual
+overrides.
+
+**Advanced settings** contains the maximum X
+shift (20 px), inset (3 px), statistic, two-sided weighting and QC thresholds.
+The default QC limits are a robust z of 5 and minimum relative deviation of
+10%. The percentage is stored as a fraction of 0.1. Reference outliers must
+exceed both thresholds at their band.
+
+Each image selects its own raw pixels and divides by its own positive,
+finite reference. Display limits do not affect the calculation.
 
 | Statistic | Pixels and estimator |
 | --- | --- |
 | Median (default) | Median of all ROI pixels |
 | Mean | Arithmetic mean of all ROI pixels |
-| Trimmed mean | Remove floor(N × trim / 100) samples at each end, then average. Default 10% per tail. |
-| Brightest N | Average the top N pixels (default 100). Ties use row-major order within each side. |
-| Percentile range mean | Average values within inclusive percentile limits (default 10 to 90). |
 | MAD rejection | Average pixels with 0.67448975 × absolute deviation from median ≤ threshold × MAD. Default threshold 3.5. Zero MAD retains only ties at the median. |
 
-**Pooled pixels** filters both rectangles as one sample. Its side summaries
-describe the retained pixels from each side, so a side can be empty.
-**Equal ROI weights** filters each side separately, then averages the two
-reference estimates. Brightest N then requires N pixels per side. Combined
-descriptive statistics always describe the selected pixels together.
-The final Reference signal row is the denominator. Sample SD and CV are
-undefined for a single pixel. CV is 100 × SD / absolute mean.
+**Pooled pixels** filters both rectangles as one sample. **Equal ROI weights**
+filters each side separately and averages the estimates. The combined
+reference signal is the denominator. Sample SD and CV are undefined for a
+single pixel. CV is 100 × SD / absolute mean.
 
-**Independent** reselects on each image. **Shared across bands** selects
-on the reference band of each pattern and reuses those coordinates for
-every band in that pattern. Mean and median use all pixels in either mode.
-**Global brightest N** retains the original per-image full-frame method.
+Click **Calculate reflectance** to commit normalization. Inspect the raw and
+reflectance images and reference curves, then use the same button to
+**Continue to on-MS region**. Editing a processing setting or ROI returns the
+button to **Calculate reflectance**. Reproducing older projects keeps their
+saved selections. New calculations use the three statistics above and default
+to Median if the saved statistic is unavailable.
 
-**Fixed ROI** uses one set of rectangles for the dataset. For **Automatic X**
-or **Manual per pattern**, define the base on the reference pattern first.
-Other patterns inherit the base or its tracked position until edited.
-Automatic tracking matches median column profiles including the flanks
-by normalized correlation at the reference band. It rejects weak or ambiguous
-matches, excessive shifts (default limit 20 px) and side disagreement above
-3 px. **Check all positions** lists failures. Select the pattern, edit the ROI
-and check again. **Reset ROI** on a non-reference pattern removes its override.
-With manual edits, the suggested shift is the rounded mean of the changes
-in horizontal ROI centers. No automatic Y shift is applied.
+### Section 4 · Shared on-MS crop
 
-Section 4 rebases the suggestion to the pattern on which the MS rectangle
-was drawn. Enter X and Y offsets from that base for individual patterns.
-**Reset to suggested position** removes a local edit. Redrawing the base
-clears all MS overrides. All bands within a pattern use the same final crop.
+Draw a rectangle on the reflectance or raw image, or enter integer coordinates
+above it. The default **Start & size** uses the top-left pixel and the width
+and height in pixels. **Start & end** uses zero-based, end-exclusive bounds. For example, X
+from 39 to 264 and Y from 13 to 246 give a 225 × 233 pixel crop at (39, 13).
+Switching formats preserves the selection.
+
+The pattern where you last drew or edited the rectangle anchors the crop.
+For pattern p, add the Section 3 X shift of p minus the shift of the anchor
+pattern to both X bounds. Y bounds and crop dimensions
+stay fixed. Each pattern uses that rectangle across all selected bands.
+
+The app checks every crop after drawing or editing coordinates. Switch preview
+patterns to see the corresponding coordinates and rectangle.
+**Crop** becomes available when all rectangles fit and are at least 2 × 2 pixels.
+For invalid tracking, correct the gold ROI in Section 3 and recalculate.
+Without measured gold shifts the rectangle stays fixed. Reproduced projects
+keep their saved crops until the rectangle is redrawn or edited.
 
 The ZIP retains gold settings, per-pattern positions, full-image pixel lists,
-reference statistics, MS suggestions and final offsets. Summary table exports
+reference statistics and final MS offsets. Summary table exports
 include `gold_statistics.csv`. Apply saved settings requires fresh spatial
-selections on new data. Reproduce reuses committed positions and pixels.
+selections on new data and uses Automatic X and Independent. Reproduce reuses
+committed positions and pixels, including those saved with older modes.
 
-### Optional stages and live preview
+### Section 5 · Parameters and preview
 
-The Fourier and rolling-ball checkboxes start unchecked in a new UI session
-and independently enable each stage. Imported projects and shared dataset
-settings retain their saved enabled flags.
-A disabled stage passes its input values through unchanged. Its diagnostic
-mask/gain is one; a bypassed rolling-ball background is an identity field,
-not an estimated physical background. Both enabled flags are exported.
+Fourier and flat-field correction start disabled. Bypassed stages preserve the input.
+A disabled field has unit gain and no fitted background. The internal key
+`rolling` identifies the flat-field stage in both new and legacy recipes.
 
-The inspection spectrum shows up to ten candidate conjugate pairs, following
-notebook 06: 5-by-5 local maxima, one half-plane, and a central exclusion radius
-(default 0.025 cycles/pixel). Rankings use FFT amplitude before display scaling.
-The table shows both coordinates, period, amplitude, and Added/Not added status.
-Add pair and Remove pair update both conjugate coordinates together. Clicking Add pair or
-a spectrum point puts both signs into the notch list without duplicates.
-The underlying mask combines rejection by maximum, so explicitly listing both
-partners does not double the suppression. Candidates are not confirmed noise.
+Fourier defaults to Individual and flat-field defaults to Global. Expand
+**Parameter assignment** below the live preview to change either scope.
+**Apply current settings to all bands** copies the current stage's settings
+and retains independent editing for separate groups or bands.
+Global uses one setting, Individual
+uses one per band, and Grouped starts with connected components of the center
+and reference mapping. A shared reference joins its centers. Switching modes
+or regrouping copies the active setting to the new groups. Split off the
+preview band, rename groups, move bands, merge groups or copy settings as needed.
+Each involved band belongs to exactly one group per stage across all patterns.
+When sharing settings between folders, use matching involved bands for grouped
+and individual assignments.
 
-Parameter edits automatically preview the current pattern and band after a
-450 ms pause. Preview runs at full crop resolution using the exact same
-processing function as batch processing, without changing committed arrays.
-Only one preview runs at a time; newer edits replace pending work and stale
-responses are discarded. Larger rolling-ball radii may take longer to update.
-The before/Fourier/rolling images each use their own colorbar limits. Use Process all
-involved bands to commit the settings before calculating absorbance and CNR.
+Edits preview the selected crop at full resolution after a 450 ms pause.
+The preview and batch use the same processing function. The Fourier tab shows
+the input, filtered image and signed removed signal. The flat-field tab shows
+the post-Fourier input, estimated illumination and corrected image.
+**Diagnostics** contains the additional images, uniformity metrics, profiles
+and CSV download. The batch button counts enabled bands across both stages.
+Use **Process all bands** or **Continue without correction** to commit.
+Cancellation is checked between images or trials and leaves the previous batch
+intact. Project ZIPs retain processing settings and assignments. With tables
+enabled, `flat_field_diagnostics.csv` includes gain bounds, invalid counts,
+effective rolling-ball heights and iteration status. Auxiliary exports include
+`[4]_polynomial_background.csv`, `[4]_fit_residual.csv` and
+`[4]_fit_weights.csv` for polynomial fits. Download preview diagnostics and injection
+trials separately before changing the settings.
+
+### Automatic Fourier filtering
+
+Fourier filtering starts off. **Enable Fourier filtering** activates
+**Adaptive peaks + Butterworth (C)** for the current assignment. In **General**,
+the default detection profile, each band has its own peak locations. Every
+pattern in that band shares those locations. The amount of suppression at
+each location depends on the individual image.
+
+- **FFT + peaks** shows the detection spectrum. The pointer snaps to either
+  member of a pair. Click to toggle suppression, Shift-click to add a pair,
+  or use the arrow keys and Enter. **Review peak pairs** provides checkboxes.
+  Cyan indicates active pairs. White indicates inactive pairs. **Restore
+  automatic** clears overrides for the displayed band. Project files save
+  manual changes per band even when other settings are shared.
+- **Adaptive mask** shows the transmission for the displayed image before
+  low-pass filtering. **Combined mask** includes the Butterworth response.
+  Darker areas receive less weight. Check **Removed signal** for cell detail.
+- **C** applies the radial low-pass even when no peaks are active.
+  **Adaptive peaks only (D)** skips it and passes the input through unchanged
+  when no peaks are active. Both modes keep Gaussian notch selections separate.
+
+#### Detection and suppression
+
+For each band, General computes the median windowed, normalized FFT magnitude
+across patterns. It looks for local maxima in any direction and checks peak
+width, prominence above the local background and persistence. By default,
+at least 70% of patterns must have a nearby peak within ±2 FFT bins on each
+axis. Only high-confidence pairs start active. Detection uses stricter
+thresholds below 0.08 cycles/pixel and with fewer than three patterns.
+The central radius of 0.025 cycles/pixel is protected from adaptive suppression.
+
+Under **Advanced settings**, change sensitivity, persistence, tolerance,
+protected radius or suppression strength. **Current image** pins the displayed
+pattern as the detection reference. Use **Use displayed pattern as reference**
+to replace it. A single available pattern is used automatically.
+
+The **Biresonant preset** retains the fixed search windows for the original
+2 µm/pixel scans. Older adaptive projects without a saved profile use this
+preset. Its windows cover axis peaks near 0.116, 0.253 and 0.369 cycles/pixel,
+the alternating-row edge at |fy| = 0.5 and paired off-axis peaks near
+(0.116, 0.369) and (0.369, 0.116), with a half-width of 0.028 cycles/pixel.
+
+Both profiles use 16 pixels of reflection padding by default. At full
+strength, the amplitude cap uses the median plus three scaled median absolute
+deviations in a wrapped annulus 5–8 bins away. A 0.75-bin Gaussian softens
+the transmission. The filter preserves conjugate symmetry and, by default,
+the crop mean. It does not shift scan lines.
+
+#### Optional real-image padding for C and D
+
+**Use neighboring MS pixels for padding** is off by default. Enable it for
+the current Fourier assignment when Section 4 selected a rectangle fully
+inside the metasurface. The control keeps the total padding width unchanged.
+The app takes contiguous pixels from the same pattern and band before the
+Section 4 crop. It fills any remaining width by reflection. Peak detection
+still uses the original crop. The inverse transform is trimmed to that same
+crop before mean preservation and flat-field correction.
+
+Each tracked pattern has its own margins. All bands in that pattern are
+checked to find conservative limits for each side. The software stops at
+the frame boundary, excludes tracked gold rectangles and checks the corners.
+It compares neighboring strips against the median of five interior pixels
+along the edge normal. Nonfinite samples, a relative deviation above 25%
+at any pixel, or a median deviation above 12% stop extension. It leaves a
+two-pixel buffer before a detected transition or known gold region.
+
+Intensity continuity is a heuristic. A similar-looking area outside the MS
+can pass the checks, and a strong feature inside it can shorten a margin.
+Inspect the counts under **Advanced settings** and the diagram under
+**Diagnostics → Padding geometry**. If the crop contains a gap or gold,
+correct it in Section 4. Disable real padding if the boundary is unclear.
+
+#### Butterworth recommendation
+
+The response is `1 / (1 + (r / cutoff)^(2 × order))`. The half-amplitude
+cutoff starts at 0.35 cycles/pixel with order 4. Older projects without a
+saved order retain their original order of 2 on import. The suggestion is advisory.
+New configurations enable **Suggest order and cutoff together**. Click
+**Use recommended** to apply both values, or uncheck that option to keep
+the current order and update only the cutoff. **All bands** includes baseline
+references and updates stored settings even for disabled bands. **Current
+band** estimates from one band and applies to its current assignment. Use
+individual assignments for independent adjustments.
+
+The estimator models each band's adaptive suppression before the low-pass,
+including for bands that are currently disabled. It takes median normalized
+power in radial intervals of 0.01 cycles/pixel, then the median over patterns.
+It estimates a white noise floor from 0.40–0.50 cycles/pixel and tests
+cutoffs from 0.15 to 0.45 in 0.01 steps. The score balances estimated signal
+loss and residual noise, weighted by radius. **Detail preservation** doubles
+the weight of signal loss. **Noise reduction** halves it.
+
+The two halves of the noise interval must agree within a factor of 1.5 and
+give cutoffs within 0.03 cycles/pixel for high confidence. The joint search
+checks stability at order 4. The cutoff-only search uses the current order
+and takes the median of high-confidence estimates. Both fall back to a
+low-confidence suggestion from available estimates when none pass. With no
+usable estimates, keep the existing values or adjust manually. Confidence
+describes noise-floor stability. Inspect the removed signal for cell detail.
+
+The joint search compares orders 2–6 at each cutoff. It adds residual power
+above five times the annular median within active peak windows to the
+noise estimate. It normalizes each band's cost by its minimum, averages
+over the included bands and penalizes squared peak loss for a model
+Gaussian spot and squared overshoot of a unit step. The default test spot
+has a FWHM of three pixels. **Diagnostics** shows estimated recovery and
+overshoot for the suggested low-pass pair.
+
+**Protect small features** is optional. It tests the low-pass response of a
+sampled Gaussian spot and excludes pairs below the recovery target. Defaults
+are 6 µm FWHM, 2 µm/pixel and 90% peak recovery. This simulation covers the
+low-pass alone. Use **Validation tools** to assess the full processing chain
+on your data.
+
+### Gaussian modes and manual Fourier inspection
+
+Inspect one frame, mean or median magnitude, or the percentage of selected
+frames with a peak at each FFT bin. Frame limits are inclusive. The step is
+relative to the start frame. Optionally exclude QC-flagged frames. Inspection
+defaults to subtracting the mean, multiplying by a Hann window and normalizing
+the magnitude by pixel count and the absolute original mean. Filtering uses
+the unwindowed image. Changing the display contrast leaves the analysis intact.
+
+The default search keeps up to 20 conjugate pairs outside 0.025 cycles/pixel
+and the protected disk. Each candidate is a local maximum in a wrapped 5 × 5
+neighborhood. Its prominence is measured against a ring 3–5 bins away using
+the median and scaled MAD. Defaults require a robust z above 5 and a peak at
+the same bin in at least 70% of included frames. Candidates rank by linear
+magnitude times persistence. Persistence mode uses mean magnitude for ranking.
+A single frame cannot establish temporal persistence. Axis tolerance defaults
+to 0.015 cycles/pixel. Horizontal stripes have fx near zero, vertical stripes
+have fy near zero, and off-axis candidates can reveal grids.
+
+The current image FFT refreshes automatically. The default **Both axes**
+search targets horizontal and vertical stripes. Multi-frame sources require
+**Calculate FFT**. Hovering within 14 CSS pixels of either member of a detected
+pair highlights the nearest pair in yellow and shows its rank and period.
+Click to add it with widths estimated from half-height crossings. Clicking
+outside this radius leaves the filter unchanged. Shift-click bypasses snapping
+and uses the manual widths in **Advanced settings**.
+
+For closely spaced peaks, Tab to the spectrum and use the arrow keys to browse
+by rank. Enter adds the highlighted pair and Escape clears the highlight.
+Alternatively, hover over a row in **Candidate frequency pairs** to locate it
+on the spectrum and click **Add**. Expand a selected pair to edit its enabled flag, position,
+widths and strength independently. Overlapping pairs use maximum rejection.
+Combined filtering multiplies that mask by the low-pass mask. Compare the
+signed removed image and the change in power, gradient RMS and peak amplitude.
+Power excludes DC and uses the padded grid if padding is enabled.
+
+### Flat-field correction
+
+Enabling flat-field correction starts with a robust plane for tilt.
+Select **Advanced settings** to edit fitting parameters. A quadratic adds x², xy and y². Both use crop
+coordinates scaled to [−1, 1]. Huber fitting iteratively downweights large
+residuals using a MAD scale. Ordinary least squares uses uniform weights.
+Check convergence, residuals and weights for sample features influencing the fit.
+Each image estimates its own field and multiplies the post-Fourier signal by
+the median valid background divided by the local field, unless a fixed reference
+level is saved. Relative rolling-ball height is a percentage of the post-Fourier
+median. Legacy recipes use absolute height.
+
+The [bright-spot diagnostic](../output/rolling_ball_diagnostic.png) compares fitting
+copies and a plane. In that illustration one patch was replaced manually.
+The [closing comparison](../output/rolling_ball_closing.png) shows a separate
+experiment. Its two-step closing is outside the workbench's rolling-ball model.
+
+For **Rolling ball** with **Dark features / bright background**, new projects
+enable **Reject bright outliers in the background fit** under Advanced settings.
+Before smoothing, a fitting copy replaces each pixel above its 15 × 15 local
+median by more than 4 × 1.4826 × MAD with that median. Neighborhoods reflect at
+the image edge. This limits the influence of bright spots on the background.
+Real bright features can also meet the threshold. The correction numerator
+and relative height use the original post-Fourier image. Compare the estimated
+background with the option off to check for bias. Preview and exported
+diagnostics report the number of replacements. Older projects without this
+setting retain their previous behavior.
+
+Compare row and column medians and the fitted signal change across each axis.
+Tile spread is the 5th–95th percentile range of medians on an up-to-8 × 8
+grid divided by the absolute image median, in percent. Noise proxy SD is
+1.4826 times the MAD of neighboring pixel differences divided by √2. Structure
+and correlated noise affect this estimate. Without a blank, broad sample
+features and illumination gradients can be difficult to separate.
+
+For the original single-field filter comparison, see the [experimental protocol](../experiments/README.md)
+and [study report](../output/pdf/Biresonant_filter_study.pdf). Its order-2
+Butterworth sweep and fixed reference region describe that experiment.
+Use the current settings above to interpret new runs.
+
+### Single-band validation
+
+Expand **Validation tools** below the preview to run a single-band test or parameter sweep.
+
+Each trial multiplies the actual preview crop by 10^(−G), where G is one
+Gaussian absorbance feature. Defaults are peak 0.02, FWHM 2, 3, 5, 8, 12, 18,
+30 and 60 pixels, 2 µm/pixel, 20 positions and seed 42. All widths and settings
+reuse positions at least 1.5 times the largest width from each edge. This can
+restrict the map to the center. Run smaller widths separately for wider coverage.
+
+For each stage compute −log10(injected output / unmodified output) at finite
+positive pairs. The four paths are original, Fourier alone, flat-field alone
+and both in sequence. No R0 or spectral baseline is applied. Compare center
+response and integrated response inside a radius of 1.5 × FWHM with the known
+injection. Width uses the area-equivalent diameter from 32 interpolated radial
+half-height crossings, calibrated against the sampled input. Missing crossings
+produce an invalid width. Charts show medians and tables include valid counts.
+Variation reduction uses the change in the sum of horizontal and vertical
+median absolute second differences. This measure includes real fine detail.
+
+A sweep tests the Cartesian product of supplied values without changing
+the active settings. The trials CSV records positions, stage, settings, sweep,
+seed, pixel scale and recoveries. Synthetic recovery probes processing bias.
+It cannot establish optical resolution or confirm that a peak is an artifact.
+
+### Parameter notes
 
 - Notch coordinates are `(fy, fx)` in cycles/pixel, unrelated to cm^-1. Their
   symmetric partners are added automatically. Sigma X and Sigma Y independently control the Gaussian
   widths, strength controls rejection depth, and protect radius passes low
   frequencies unchanged.
-- Low-pass x/y cutoffs are half-amplitude frequency semi-axes. Equal widths
+- Gaussian low-pass x/y cutoffs are half-amplitude frequency semi-axes. Equal widths
   give a circular mask. Lower widths smooth more strongly along that axis.
 - Rolling-ball radius is spatial pixels; cap height is in input-signal units.
   Dark-feature mode estimates an upper background; bright-feature mode a lower
@@ -266,8 +534,12 @@ involved bands to commit the settings before calculating absorbance and CNR.
 ## Code structure
 
 `ui/app_processing.py` owns a local session, input discovery, workflow state,
-API endpoints and ZIP export. Numerical work calls `src/qcl_analysis` functions
-used by notebooks 04-06. `ui/static_processing/app.js` coordinates selections,
+API endpoints and ZIP export. In `src/qcl_analysis/`, `gold.py` detects and tracks
+the normalization strip, `spatial.py` manages band assignments, `adaptive.py` handles
+peak suppression and recommendations, `boundary.py` checks neighboring MS pixels,
+and `injection.py` measures test-signal recovery. `reference.py` selects reference
+pixels and computes temporal diagnostics. `ui/reference_cellpose.py` runs local
+model inference independently of the standalone `ui/app_tracking.py` session. `ui/static_processing/app.js` coordinates selections,
 state-dependent navigation, previews and canvas ROIs. CSS and HTML provide a
 separate local interface. `ui/uploads.py` handles file-chooser imports and ZIP
 filenames; `ui/reproduction.py` handles project recipes and verification.
@@ -295,8 +567,9 @@ Unadjusted CNR remains available alongside the adjusted value. `cnr_summary.csv`
 and `metadata.json` record each pattern, band and stage, both CNR values,
 percentiles, actual clipping bounds, adjustment method and validity status.
 
-Each image has its own optional **Set lower limit to 0** switch, including raw
-inspection, individual processing diagnostics, baseline inspection and timelapse.
+Raw inspection, baseline inspection and timelapse have optional **Set lower
+limit to 0** switches. Section 5 groups these switches under **Diagnostics**.
+Its before/after pair uses one switch, with separate switches for diagnostic plots.
 Multi-folder comparison has an independent switch on each dataset image.
 Selections are retained per plot within the current page session; changing one
 plot does not change any other plot's scale.
@@ -324,7 +597,7 @@ references interpolate; additional references use unweighted linear least
 squares. Invalid pixels are reported without substituting zero. Editing the
 analyte-free selection hides these results until absorbance is recalculated.
 
-Video stages follow processing order: raw, reflectance, Fourier, rolling ball,
+Video stages follow processing order: raw, reflectance, Fourier, flat-field,
 absorbance before baseline, and absorbance after baseline.
 
 ## CNR display and pattern ranges
@@ -365,9 +638,9 @@ Sections 2, 3, 5 and 6 each have a workspace-wide sharing switch, visible when
 multiple folder tabs exist. Sections 2 and 5 default off; Sections 3 and 6 default on:
 
 - Section 2: center/reference wavenumber mappings.
-- Section 3: gold selection, side, estimator, screening, tracking mode and QC settings. Reference patterns, bands and spatial selections stay local.
-- Section 5: Fourier and rolling-ball settings, including enabled flags.
-- Section 6: analyte-free selection method and extreme-pixel count.
+- Section 3: gold selection, side, estimator, screening, maximum X shift and QC settings. Reference patterns, bands and spatial selections stay local.
+- Section 5: Fourier and flat-field settings, including enabled flags.
+- Section 6 shares the method, model settings, statistic, polarity and pixel limits. Selection bands and rectangles stay local.
 
 New folders inherit the current shared settings. Turning a switch off retains
 current values and allows each folder to edit that group independently. Turning
@@ -468,13 +741,117 @@ CSV metadata includes the mode, notch centers and width. SG, if enabled, still
 runs after the chosen Fourier filter.
 
 
+## Section 6 reference selection and temporal checks
+
+### Cellpose-SAM + robust selection
+
+The default previews the selected pattern on entry. The local worker looks for
+`.venv-tracking` in the repository or uses the processing interpreter. Set
+`QCL_CELLPOSE_PYTHON` to an alternative tracking Python executable if needed.
+See the [segmentation setup](README_SEGMENTATION.md#install-and-launch).
+The worker keeps one model loaded across predictions. Model weights need to
+be available locally or downloaded by Cellpose on first use.
+
+The default pair is 1555 and 1658 cm⁻¹. A single available amide band becomes
+the default on its own. If both are absent, review the first selected center
+or choose another processed band. Each selected image is segmented separately
+on the full crop using a normalized floating-point log signal. Bright background
+uses −log₁₀(signal) to make the cells bright. Dark background uses the opposite
+sign. Invalid values are replaced by the valid median in the model input only.
+The measured signals remain unchanged.
+
+The worker defaults to Cellpose-SAM v2, automatic device selection, native
+scale, flow threshold 0.4, cell probability threshold 0 and minimum area 15 px².
+Within each image, holes in each instance are filled independently. The union
+of cell coverage across bands is expanded by the boundary margin (default 2 px).
+Gaps enclosed by several cells can remain eligible. The green overlay traces
+coverage before expansion and red shows filled holes. These overlays describe
+model predictions and cannot confirm detachment. Outside the expanded mask,
+candidates must pass the intensity, uniformity and validity checks below at
+every selection band. The threshold-based cell closing step is skipped.
+
+**Calculate absorbance** runs the batch. Progress includes cached predictions.
+The remaining segmentation time uses newly processed images only, excluding
+initial model loading. An empty prediction in any selected image or too few
+reference pixels stops the batch. Review the indicated pattern and band.
+Cancellation takes effect between images. Previously committed results remain
+intact. The in-memory coverage cache can be reused after cancellation and is
+cleared by new upstream processing or changed model settings or polarity.
+
+Only the final Cellpose-assisted reference positions and settings are exported.
+Reproduction reuses these positions without calling Cellpose. Cell contours
+are available in the original session only. The separate tracking workflow
+can run fresh segmentation on baseline-corrected absorbance.
+
+### Robust automatic and shared intensity checks
+
+**Robust automatic** uses one processed band or the intersection of independent
+1555 and 1658 cm⁻¹ masks. Joint selection is the default when both are available.
+Use bands with matching contrast polarity. The reference is the brighter region
+by default. A search rectangle limits the reference candidates. Contour detection
+uses the full on-MS crop so the rectangle cannot cut a cell open.
+
+For each pattern, candidate positions require positive finite signals in every
+processed band. For classification only, each selection band is scaled and
+clipped to its 1st–99th percentiles and inverted for dark background. Otsu
+thresholding separates two intensity classes. The chosen class excludes extreme
+signals above its median plus four scaled MADs in the oriented, unclipped values.
+A 3 × 3 erosion removes boundaries. Sobel gradient magnitude and 3 × 3 local
+standard deviation each exclude values above the interior median plus three
+scaled MADs (scale factor 1.4826). Joint masks retain only the intersection.
+
+**Exclude cell interiors** applies to Robust automatic and defaults to on.
+For each selection band, the opposite intensity class defines a provisional
+cell mask on the full crop before outlier rejection. Joint mode takes the union
+of these cell masks. A disk closing (radius 2 px) bridges narrow breaks. The
+algorithm fills every region with no four-connected path to the crop edge,
+including spaces surrounded by several cells. It then excludes the filled mask
+and an outer margin of 2 px from the reference candidates. Set either distance
+to zero to skip that operation. The input intensities stay unchanged.
+
+Cyan shows the final reference and green traces the filled mask before dilation.
+The optional red overlay combines original holes with regions newly enclosed by
+closing. The two counts are disjoint. Original holes remain recorded even if
+closing fills them completely. Bridge pixels alone do not count as new holes.
+Enclosure cannot establish cell detachment. Review noisy bands and confluent
+fields for excessive exclusion. Changing overlay visibility has no effect on R₀.
+
+With **Robust automatic** and exclusion enabled, each project stores crop-sized masks under
+`patternN/reference_masks/` as packed bits and, with auxiliary export, as CSVs.
+These include the per-band, combined, closed, filled and final exclusion masks.
+`original_enclosed_region_mask` and `closing_only_enclosed_region_mask` keep
+the two types of enclosed areas separate. Their union is `enclosed_region_mask`.
+The final reference is available in each band's auxiliary `cell_free_pixel_mask`.
+Reopening an older project without this option preserves its original selection.
+
+A between-class variance fraction below 0.70 prompts review. This heuristic
+cannot establish that a region is cell-free. Inspect the overlay for cells,
+illumination gradients and structured artifacts. Flat images or selections
+below the minimum count (default 25) require another selection. A failed batch
+does not substitute pixels from an earlier frame.
+
+New sessions use the median. Mean and a trimmed mean that removes the lowest
+and highest floor(N/10) values per band are available in Advanced settings.
+Legacy recipes without a statistic keep the original mean. Projects restore
+the exact coordinates for every pattern.
+
+After calculation the pixel count and Jaccard index describe the committed
+masks. Overlap uses crop coordinates of consecutive selected patterns in
+numeric order, with no value for the first. Registration errors and real cell
+motion can both affect overlap. For an enabled center, baseline reference
+offset is log10(R₀) at the center minus the Section 7 linear fit to log10(R₀)
+at its reference bands. The same rule applies to I_bg. Disabled and non-center
+bands have no offset. The offset is a contribution to absorbance, not an
+estimate of measurement error. No temporal correction or smoothing is applied.
+Exported r0_summary.csv includes these diagnostics and review warnings.
+
 ## Reuse the absorbance reference for CNR
 
 Section 6 commits the exact analyte-free coordinates when Calculate absorbance
 succeeds. In Section 8, **Use Section 6 analyte-free selection as background**
 (default off) reuses those saved coordinates for each pattern and band across
-all stages. Rectangular selections appear as cyan dashed outlines; brightest/
-darkest selections appear as the same thin cyan crosses used in Section 6.
+all stages. Rectangular selections appear as cyan dashed outlines. Other
+selections appear as the same cyan pixel mask used in Section 6.
 Pixels are not re-ranked at different stages. A search rectangle for extreme
 pixel selection is not itself used as the CNR background.
 
@@ -554,9 +931,14 @@ replaces the active session only after successful processing and verification.
 Checksum/schema/processing failures leave the prior session intact. Numerical
 mismatches are reported and the recomputed results remain inspectable.
 
+Cellpose-assisted projects omit intermediate labels and contours, including
+when auxiliary CSVs are requested. Reproduction uses the final reference
+coordinates without a model download. Fresh inference can yield slightly
+different boundaries across runs, devices or model versions.
+
 Saved full-image gold pixels, crop positions and crop-local analyte-free pixels
 are reused without rerunning automatic selection or drift tracking. The signal
-values, reference estimates, Fourier/rolling-ball stages, absorbance, baseline and
+values, reference estimates, Fourier/flat-field stages, absorbance, baseline and
 CNR are recalculated. Saved result arrays are used only as verification targets.
 The report checks shapes, invalid-value positions, arrays/masks, reference
 levels, R0, QC and CNR. It distinguishes exact agreement, agreement within
@@ -648,10 +1030,10 @@ QC-flagged results. For two ROIs they also show side estimates. Editing
 normalization settings hides both graphs until normalization is recalculated.
 
 Section 6 shows **R₀ vs. pattern** and **Median R vs. pattern**, also following
-Preview wavenumber. R₀ is the committed corrected-signal mean over the exact
-cell-free selection. It appears after Calculate absorbance and is cleared when
+Preview wavenumber. R₀ uses the selected statistic on the corrected signal at the
+committed cell-free positions. It appears after Calculate absorbance and is cleared when
 that selection or upstream processing changes. Median R defaults to the on-MS
-crop before Fourier/rolling-ball correction; a selector switches to the full
+crop before Fourier/flat-field correction; a selector switches to the full
 reflectance image or the corrected on-MS image. The median includes all finite
 pixels in the selected image region, including negative values, without display
 clipping or color-map transformations. Without gold, the corresponding graphs
@@ -667,7 +1049,11 @@ Changing the preview pattern does not change these across-pattern curves.
 The Horizontal flip and Vertical flip controls are in Section 8 directly below
 Calculate CNR for all images. They apply only to that section's heatmaps and
 ROI/point/line overlays. Final comparison has its own independent controls.
-Other processing sections and timelapse/video exports retain normal orientation. Pointer selection is mapped
+Section 9 has its own **Horizontal flip** and **Vertical flip** checkboxes.
+Both start off and can be combined. The preview updates during playback
+without rebuilding. **Export current video · MP4** uses the current orientation
+for every heatmap. Labels, timestamps and the color scale stay upright.
+Pointer selection is mapped
 back to original coordinates. Plots and colorbar text keep their normal
 orientation. Numerical arrays, CSV exports and saved ROI coordinates retain
 acquisition orientation. Each dataset tab keeps its own Section 8 flip settings;
@@ -712,20 +1098,19 @@ zero-based (0 through width−1 / height−1); cropped images use crop-local
 coordinates. FFT images show their array pixel indices alongside the existing
 frequency annotations. Spectral and line-profile plots retain their physical
 axes. Image axes use the numerical array dimensions, not the enlarged preview
-PNG resolution, and adapt to the display size. Section 8 flips reverse tick
+PNG resolution, and adapt to the display size. Section 8 and Section 9 flips reverse tick
 positions while keeping text readable and original pixel coordinates intact.
 Section 8 PNG downloads and MP4 exports include the same pixel axes.
 
 
-## Independent image colorbars
+## Image colorbars
 
-Every processing image uses only its own finite pixel values to calculate the
-selected percentile limits. This applies to previews, baseline before/after,
-Section 8 and Final comparison (by default). Timelapse/MP4 uses a single
-range across included patterns at the selected wavenumber and stage.
-Final comparison alone can optionally share limits across folders for the same
-selected stage; before/after stages are never pooled together. At 0–100 the limits are that image's
-minimum and maximum, apart from the explicit per-image zero-limit switch.
+Section 5 pools finite pixels from the two images being compared on the
+active tab to calculate common percentile limits. The background and removed
+signal have separate scales. The choice affects only display. Baseline previews,
+Section 8 and Final comparison use per-image limits by default. Timelapse/MP4
+uses a single range across included patterns at the selected wavenumber and stage.
+Final comparison can optionally share limits across folders for the same stage.
 Signed-difference diagnostics retain a symmetric range based on their own data;
 transmission masks retain their dimensionless 0–1 scale.
 
@@ -801,7 +1186,7 @@ Double-click a dataset tab name to rename it; click the adjacent **×** to remov
 
 Both project import interfaces offer **Apply saved settings to new raw data**.
 Choose a local folder or CSV files. This loads the spectral mapping, baseline
-choices, normalization, Fourier/rolling settings and analyte-free method/count
+choices, normalization, Fourier/flat-field settings and reference selection parameters including Cellpose settings
 into an isolated configured dataset, then opens Section 3. All new patterns must
 have the required bands. Old gold/analyte-free pixel positions, crop/drift ROIs,
 CNR ROIs and old results are not reused. Confirm normalization and select new

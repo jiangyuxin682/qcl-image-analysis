@@ -100,3 +100,43 @@ def test_two_point_baselines(acquisition):
         np.testing.assert_allclose(
             result, state.absorbance[pattern, center] - baseline, atol=1e-13
         )
+
+
+def test_single_band_spatial_validation(acquisition):
+    """Exercise the complete spatial path without labelling any peak as noise."""
+    state, config = acquisition
+    pattern = config["pattern"]
+    state.configure({"mapping": config["mapping"], "patterns": [pattern]})
+    state.normalize(
+        {
+            "has_gold": True,
+            "gold_config": {
+                "method": "manual",
+                "position": "right",
+                "statistic": "median",
+                "rois": {"right": config["gold_roi"]},
+            },
+        }
+    )
+    state.crop({"roi": {"x_min": 35, "x_max": 268, "y_min": 12, "y_max": 245}})
+    key = {"pattern": pattern, "wavenumber": 1658}
+    spectrum = state.spatial_job(
+        {**key, "inspection": {"source": "single"}}, inspection=True
+    )
+    peak = spectrum["peaks"][0]
+    pair = {k: peak[k] for k in ("fy", "fx", "sigma_y", "sigma_x")}
+    settings = {
+        "fourier": {"notches": [{**pair, "strength": 0.9}]},
+        "rolling": {"method": "polynomial", "order": 1},
+    }
+    preview = state.preview({**key, **settings})
+    assert preview["metrics"]["peaks"][0]["attenuation_pct"] == pytest.approx(90)
+    result = state.spatial_job(
+        {**key, **settings, "validation": {"positions": 2, "widths": [2, 8, 60]}}
+    )
+    assert state.stage == "cropped"
+    assert len(result["rows"]) == 24
+    for row in result["summary"]:
+        assert row["peak_pct_n"] == row["integral_pct_n"] == row["width_pct_n"] == 2
+        if row["stage"] == "Original":
+            assert row["peak_pct"] == pytest.approx(100)

@@ -15,6 +15,8 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 import pandas as pd
 
+from qcl_analysis.fourier import ADAPTIVE_MODES, ADAPTIVE_PAD, BUTTERWORTH_CUTOFF, BUTTERWORTH_ORDER
+
 FORMAT = 'qcl-processing-project'
 VERSION = 2
 RESULT_FILENAMES = {
@@ -29,6 +31,7 @@ RESULT_FILENAMES = {
 RESULT_ORDER = {
     'raw': 1, 'reflectance': 2, 'gold_reference_pixels': 2,
     'fourier': 3, 'fourier_mask': 3,
+    'polynomial_background': 4, 'fit_weights': 4, 'fit_residual': 4,
     'rolling': 4, 'background': 4, 'gain': 4, 'flat_valid_mask': 4,
     'absorbance': 5, 'cell_free_pixels': 5, 'cell_free_pixel_mask': 5,
     'baseline': 6, 'linear_baseline': 6, 'baseline_valid_mask': 6,
@@ -59,7 +62,7 @@ RTOL, ATOL = 1e-10, 1e-12
 
 
 STAGES = ('raw', 'reflectance', 'fourier', 'rolling', 'absorbance', 'baseline')
-AUXILIARY = ('linear_baseline', 'fourier_mask', 'background', 'gain', 'flat_valid_mask', 'cell_free_pixel_mask', 'baseline_valid_mask')
+AUXILIARY = ('polynomial_background', 'fit_weights', 'fit_residual', 'linear_baseline', 'fourier_mask', 'background', 'gain', 'flat_valid_mask', 'cell_free_pixel_mask', 'baseline_valid_mask')
 
 
 def export_options(value=None):
@@ -89,6 +92,10 @@ def result_arrays(state, key):
     arrays = state.stage_arrays(key)
     arrays.update(fourier_mask=state.ff[key].mask, background=state.flat[key].background,
                   gain=state.flat[key].gain, flat_valid_mask=state.flat[key].valid_mask.astype(int))
+    if state.flat[key].weights is not None:
+        arrays['polynomial_background'] = arrays.pop('background')
+        arrays['fit_weights'] = state.flat[key].weights
+        arrays['fit_residual'] = state.ff[key].filtered - state.flat[key].background
     mask = np.zeros(state.crops[key].shape, dtype=int)
     pixels = state.r0_pixels[key]
     mask[pixels[:, 0], pixels[:, 1]] = 1
@@ -102,11 +109,15 @@ def result_arrays(state, key):
 def resolved_parameters(parameters):
     f, r = parameters['fourier'], parameters['rolling']
     sigma = f.get('sigma', .01)
+    adaptive = f.get('mode') in ADAPTIVE_MODES
     return {
+        **{k: parameters[k] for k in ('assignments', 'peak_edits', 'recommendation') if parameters.get(k)},
         'fourier': {'enabled': True, 'mode': 'notch', 'centers': [],
                     'sigma_x': f.get('sigma_x', sigma), 'sigma_y': f.get('sigma_y', sigma),
                     'strength': .9, 'protect_radius': .02, 'cutoff_x': .15,
-                    'cutoff_y': .15, 'pad_pixels': 0, 'preserve_mean': True, **f},
+                    'cutoff_y': .15, 'pad_pixels': ADAPTIVE_PAD if adaptive else 0,
+                    **({'butterworth_cutoff': BUTTERWORTH_CUTOFF} if adaptive else {}),
+                    'butterworth_order': BUTTERWORTH_ORDER, 'preserve_mean': True, **f},
         'rolling': {'enabled': True, 'radius': 30, 'kernel_height': .05,
                     'feature_polarity': 'dark', 'smooth_sigma': 1, 'pad_pixels': 0,
                     'min_background': 1e-6, 'reference_level': None, **r},
@@ -152,9 +163,54 @@ def environment():
             'packages': versions, 'git': git, 'source_sha256': fingerprints}
 
 
+def _write_cell_masks(archive, state, auxiliary):
+    """Write one crop-local set per pattern, independent of the number of bands."""
+    for pattern, masks in state.r0_masks.items():
+        for name, mask in masks.items():
+            base = f'{pattern}/reference_masks/{name}'
+            archive.writestr(base + '.bits', np.packbits(mask).tobytes())
+            if auxiliary:
+                buf = io.StringIO()
+                np.savetxt(buf, mask, fmt='%d', delimiter=',')
+                archive.writestr(base + '.csv', buf.getvalue())
+
+
+def _read_cell_masks(archive, state, selection):
+    if selection.get('method') != 'robust' or not selection.get('exclude_interiors'):
+        return {}
+    bands = state.robust_options(selection)['selection_bands']
+    saved = {}
+    for pattern in state.patterns:
+        shape = state.crops[pattern, bands[0]].shape
+        size = math.prod(shape)
+        saved[pattern] = {}
+        for wn in bands:
+            key = f'cell_mask_{wn}'
+            name = f'{pattern}/reference_masks/{key}.bits'
+            if archive.getinfo(name).file_size != (size + 7) // 8:
+                raise ValueError(f'Invalid cell mask size in {name}.')
+            packed = np.frombuffer(archive.read(name), dtype=np.uint8)
+            saved[pattern][key] = np.unpackbits(packed, count=size).reshape(shape).astype(bool)
+    return saved
+
+
+def _check_cell_masks(archive, state, auxiliary):
+    for pattern, masks in state.r0_masks.items():
+        for key, mask in masks.items():
+            base = f'{pattern}/reference_masks/{key}'
+            data = np.packbits(mask).tobytes()
+            if archive.getinfo(base + '.bits').file_size != len(data) or archive.read(base + '.bits') != data:
+                raise ValueError(f'Cell mask disagrees with saved geometry in {base}.')
+            if auxiliary:
+                values = np.loadtxt(io.BytesIO(archive.read(base + '.csv')), delimiter=',', ndmin=2)
+                yield compare_array(base + '.csv', mask.astype(int), values)
+
+
 def write_project(archive, state, metadata, clean_json, options=None):
     """Add full inputs and a verification manifest to the human-readable results."""
     options = export_options(options)
+    if state.r0_selection.get("method") != "cellpose":
+        _write_cell_masks(archive, state, options["auxiliary"])
     inputs = []
     for index, (key, array) in enumerate(state.raw.items()):
         name = f'inputs/image_{index:06d}.npy'
@@ -325,6 +381,8 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
             raise ValueError('Unsupported processing recipe version.')
         if recipe.get('selection_policy') != 'reuse_committed_pixel_coordinates_and_crop_positions':
             raise ValueError('Unsupported spatial-selection policy.')
+        # Older recipes omitted the implicit second-order Butterworth response.
+        recipe['processing']['fourier'].setdefault('butterworth_order', 2)
         meta = recipe['configuration']
         current_environment = environment()
         saved_environment = json.loads(archive.read('environment.json'))
@@ -412,10 +470,13 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
             raise ValueError('Saved crops must have matching shapes of at least 2 × 2.')
         state.drift = meta['drift_correction']
         state.stage = 'cropped'
-        progress(status='Reprocessing Fourier and rolling ball', completed=3, total=7)
+        progress(status='Reprocessing Fourier and flat-field', completed=3, total=7)
         state.process(recipe['processing'])
         progress(status='Recalculating absorbance and baseline', completed=4, total=7)
-        state.calculate({**meta['cell_free_selection'], 'roi': meta['cell_free_roi_local']}, saved_pixels=cell)
+        selection = meta['cell_free_selection']
+        masks = _read_cell_masks(archive, state, selection)
+        state.calculate({**selection, 'roi': meta['cell_free_roi_local']},
+                        saved_pixels=cell, saved_masks=masks)
         state.correct_baseline({})
         progress(status='Recalculating CNR', completed=5, total=7)
         cnr = meta['cnr_contrast']['records']
@@ -424,7 +485,7 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
             state.cnr({**meta['cnr_rois'], 'low': cnr[0]['contrast_low_percentile'],
                        'high': cnr[0]['contrast_high_percentile']}, scale_policy=scale_policy)
         progress(status='Verifying results', completed=6, total=7)
-        checks = []
+        checks = list(_check_cell_masks(archive, state, recipe.get("export_options", {}).get("auxiliary")))
         verification = json.loads(archive.read('verification.json')) if recipe['version'] >= 2 else None
         for key in state.crops:
             folder = f'{key[0]}/{key[1]}cm-1'
@@ -450,7 +511,13 @@ def reproduce(data, progress=lambda **values: None, *, external=None, mode="repr
                 {"pattern":p,"wavenumber":w,**stats} for (p,w),stats in state.gold_stats.items()
             ]), meta["gold_statistics"])
         checks += compare_records('CNR', clean_json(state.cnr_records), cnr)
-        checks += compare_records('R0', clean_json(state.r0_records), meta['r0'])
+        records = clean_json(state.r0_records)
+        if meta['r0'] and 'mask_jaccard' not in meta['r0'][0]:
+            # Older projects predate the read-only Section 6 diagnostics.
+            for row in records:
+                for field in ('mask_jaccard', 'baseline_reference_offset', 'reference_warning', 'statistic'):
+                    row.pop(field)
+        checks += compare_records('R0', records, meta['r0'])
         checks += compare_records('flat_reference_levels',
                                   [{'pattern': k[0], 'wavenumber': k[1], 'level': f.reference_level}
                                    for k, f in state.flat.items()], meta['flat_reference_levels'])

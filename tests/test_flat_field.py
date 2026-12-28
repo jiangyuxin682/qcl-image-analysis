@@ -74,6 +74,56 @@ def test_smoothing_is_not_applied_to_correction_numerator():
     np.testing.assert_allclose(result.corrected, image * result.gain)
 
 
+def test_bright_replacement_precedes_smoothing_and_preserves_signal():
+    clean = np.full((41, 43), 0.5)
+    clean[27:30, 27:30] = 0.35
+    image = clean.copy()
+    image[0, 0] = 1.5
+    image[10:13, 10:13] = 1.2
+    original = image.copy()
+    opts = dict(radius=6, smooth_sigma=1, pad_pixels=2)
+    legacy = rolling_ball_flat_field(image, **opts)
+    result = rolling_ball_flat_field(image, reject_bright_outliers=True, **opts)
+    assert legacy.bright_outliers_replaced is None
+    assert result.bright_outliers_replaced == 10
+    assert legacy.background[11, 11] > result.background[11, 11]
+    np.testing.assert_array_equal(result.background, estimate_rolling_ball_background(clean, **opts))
+    np.testing.assert_array_equal(image, original)
+    np.testing.assert_allclose(result.corrected, original * result.gain)
+
+
+def test_bright_replacement_uses_each_windows_median_and_mad():
+    from qcl_analysis.flat_field import _replace_bright_outliers
+
+    image = np.random.default_rng(42).normal(0.4, 0.01, (46, 49))
+    image[10, 7] = 0.8
+    image[44, 7] = 0.8
+    image[35, 32] = 0.1
+    windows = np.lib.stride_tricks.sliding_window_view(
+        np.pad(image, 7, mode="symmetric"), (15, 15)
+    )
+    center = np.median(windows, axis=(-1, -2))
+    mad = np.median(abs(windows - center[..., None, None]), axis=(-1, -2))
+    mask = image - center > 4 * 1.4826 * mad
+    work, count = _replace_bright_outliers(image)
+    assert count == mask.sum() >= 2
+    assert work[35, 32] == image[35, 32]
+    np.testing.assert_array_equal(work, np.where(mask, center, image))
+
+
+def test_bright_feature_mode_skips_rejection():
+    image = np.ones((19, 19))
+    image[9, 9] = 10
+    before = rolling_ball_flat_field(image, radius=3, feature_polarity="bright")
+    after = rolling_ball_flat_field(
+        image, radius=3, feature_polarity="bright", reject_bright_outliers=True
+    )
+    assert after.bright_outliers_replaced is None
+    np.testing.assert_array_equal(before.corrected, after.corrected)
+    with pytest.raises(ValueError, match="boolean"):
+        rolling_ball_flat_field(image, reject_bright_outliers="false")
+
+
 @pytest.mark.parametrize('kwargs', [
     {'radius': 0}, {'radius': 1.5}, {'kernel_height': 0},
     {'kernel_height': np.nan}, {'smooth_sigma': -1},

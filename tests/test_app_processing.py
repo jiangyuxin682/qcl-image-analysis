@@ -36,6 +36,34 @@ def test_extreme_pixel_selection_is_stable_and_validated():
         select_cell_free_pixels(image, "darkest", 0)
 
 
+@pytest.mark.parametrize("stage,pair", [("fourier", (0, 1)), ("flat", (1, 2))])
+def test_active_preview_pair_shares_scale_only_for_display(acquisition, stage, pair):
+    state = configured(acquisition)
+    state.crop({"roi": {"x_min": 0, "x_max": 20, "y_min": 0, "y_max": 16}})
+    payload = {
+        "pattern": "pattern0", "wavenumber": 1658, "preview_stage": stage,
+        "fourier": {"mode": "lowpass", "cutoff_x": 0.06, "cutoff_y": 0.15},
+        "rolling": {"method": "polynomial", "order": 1, "fitting": "huber"},
+        "low": 5, "high": 95,
+    }
+    image = state.crops[("pattern0", 1658)]
+    output, flat = state.process_image(image, payload)
+    arrays = [image, output.filtered, flat.corrected]
+    result = state.preview(payload)
+    limits = state.limits([arrays[i] for i in pair], 5, 95)
+    for i in pair:
+        card = result["images"][i]
+        assert (card["vmin"], card["vmax"]) == limits
+        assert base64.b64decode(card["png"]) == render_data_png(arrays[i], limits=limits)[0]
+    zero = state.preview(dict(payload, zero_pair=True))
+    assert all(zero["images"][i]["vmin"] == 0 for i in pair)
+    assert zero["diagnostics"] == result["diagnostics"]
+    by_role = {d.get("role"): d for d in result["diagnostics"]}
+    assert by_role["removed"]["vmin"] == -by_role["removed"]["vmax"]
+    assert by_role["background"]["vmin"] == state.limits([flat.background], 5, 95)[0]
+    assert state.stage == "cropped"
+
+
 def test_live_diagnostics_follow_actual_filter_and_background(acquisition):
     state = configured(acquisition)
     state.crop({"roi": {"x_min": 0, "x_max": 20, "y_min": 0, "y_max": 16}})
@@ -85,6 +113,26 @@ def test_live_diagnostics_follow_actual_filter_and_background(acquisition):
     assert bypass[0]["png"] == bypass[2]["png"]
     assert not bypass[4]["available"] and not bypass[5]["available"]
     assert state.stage == "cropped" and not state.ff
+
+
+def test_rolling_bright_outlier_preview_matches_batch(acquisition):
+    state = configured(acquisition)
+    state.crop({"roi": {"x_min": 0, "x_max": 20, "y_min": 0, "y_max": 16}})
+    key = ("pattern0", 1658)
+    image = np.full((16, 20), 0.5)
+    image[7, 8] = 1.0
+    state.crops[key] = image
+    settings = {
+        "fourier": {"enabled": False},
+        "rolling": {"enabled": True, "radius": 3, "reject_bright_outliers": True},
+    }
+    result = state.preview({"pattern": key[0], "wavenumber": key[1], **settings})
+    assert result["metrics"]["bright_outliers_replaced"] == 1
+    state.process(settings)
+    assert state.parameters["rolling"]["reject_bright_outliers"] is True
+    assert state.flat[key].bright_outliers_replaced == 1
+    np.testing.assert_allclose(state.flat[key].background, 0.5)
+    assert state.flat[key].corrected[7, 8] == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize(

@@ -1,8 +1,13 @@
 # Fourier Image Lab
 
-An independent experimental UI for synthetic or imported images. It uses the
-same Fourier filters as the processing workbench, without modifying that
-workbench's data or session.
+This independent lab tests Gaussian low-pass and paired Gaussian notch filters
+on synthetic or imported images. Its experiments leave processing sessions unchanged.
+
+For **Adaptive peaks + Butterworth (C)**, **Adaptive peaks only (D)**, per-band
+peak review, cutoff and order recommendations or neighboring MS padding, open
+[Section 5 of the Processing Workbench](README_PROCESSING.md#automatic-fourier-filtering).
+The [offline comparison](../experiments/README.md) documents the separate
+research settings behind the filter study.
 
 ## Start
 

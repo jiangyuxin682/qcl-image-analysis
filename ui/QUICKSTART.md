@@ -2,6 +2,8 @@
 
 Start with the [macOS / Windows installation guide](INSTALLATION.md). This guide follows the current ten-section interface. For algorithms, detailed parameters, and archive structure, see the [Processing reference](README_PROCESSING.md). Bold control names correspond to the interface.
 
+**Before starting a new batch**, install the [Section 6 model environment](INSTALLATION.md#cellpose-setup) if you want the default Cellpose-SAM preview. Choose **Robust automatic** for threshold-based selection using just the core installation.
+
 ## Before you start: terminology
 
 | Term | Meaning |
@@ -11,11 +13,11 @@ Start with the [macOS / Windows installation guide](INSTALLATION.md). This guide
 | Wavenumber (cm⁻¹) | Spectral coordinate identified from the CSV filename |
 | Center wavenumber | A target band to analyze; you can select multiple centers |
 | Reference wavenumber | A spectral band used for baseline correction |
-| ROI | A rectangular region of interest selected on an image, in pixel coordinates |
+| ROI | A region of interest in image pixels. Crops are rectangular. Automatic gold outlines can follow a tilted strip. |
 | On-MS ROI | The sample region cropped for subsequent processing |
 | Analyte-free region | A spatial reference without the target analyte, used for absorbance |
 | CNR background / target | Regions used to measure background variation and target signal |
-| Image stage | Raw, after Fourier, after rolling-ball, absorbance, after baseline, etc. |
+| Image stage | Raw, after Fourier, after flat-field, absorbance, after baseline, etc. |
 
 Spectral reference wavenumbers, the gold reference, and spatial background ROIs serve different purposes. Choose them according to your experiment. Check that any proposed gold ROI covers gold and that your analyte-free selection is suitable.
 
@@ -81,44 +83,84 @@ Optionally, draw analyte and analyte-free ROIs to inspect the full spectrum, and
 4. If suitable reference bands are unavailable, disable baseline correction for that center. No reference bands are then required, and you can still calculate absorbance and CNR.
 5. Select the patterns/range to process and submit the configuration. Patterns missing required bands cannot be used with that configuration.
 
-The processing set includes all centers and their references. Preview pattern/wavenumber controls change the preview only; they do not replace the batch-range configuration.
+The processing set includes all centers and their references. Include 1555 and 1658 cm⁻¹ as centers or required references if you plan to use both for cell exclusion in Section 6. Preview pattern/wavenumber controls change the preview only; they do not replace the batch-range configuration.
 
 ## 3. Decide whether to normalize to gold (Section 3)
 
-Under **Gold patch reference**, explicitly indicate whether the images contain a gold reference.
+With **Gold patch reference** set to **Yes** (default), the workbench detects
+the right-hand patch, tracks X across all selected patterns and previews the
+median reference. The first selected pattern and the lowest included wavenumber
+(including baseline bands) are fixed for detection and tracking. Changing the
+preview leaves this reference unchanged.
+Choose **Left** or **Both** if needed. Inspect the overlay
+and live statistics. The automatic outline follows a tilted strip. X bounds
+describe its midpoint. Editing coordinates or drawing replaces that outline
+with a rectangle. A passed tracking check measures alignment only.
 
-- **Yes**: draw a gold ROI on the raw image (right side and median by default), or choose automatic detection and click **Detect gold**. Check the overlay and live statistics. For a moving strip, choose **Automatic X**, set the reference pattern and band, then **Check all positions**. Correct flagged patterns before calculating. **Global brightest N** retains the original full-image method.
-- **No**: skip reflectance normalization and continue using raw intensity. Do not select Yes merely to advance the workflow.
+1. If **Needs review** appears, click a flagged pattern and draw or adjust
+   its rectangle. Tracking refreshes automatically. **Restore automatic ROI**
+   removes the current adjustment. **View tracking details** shows the shifts.
+2. Click **Calculate reflectance** when ready. The position controls stay locked during calculation. Check the images and reference
+   plots. The same button now reads **Continue to on-MS region**. Changes to
+   the settings or ROI require recalculation.
+3. For images without a gold patch, choose **No** and continue with raw intensity.
 
 Absorbance can still be calculated without gold. Section 6 uses each corrected image's own analyte-free intensity as the denominator.
 
 ## 4. Select the processing region (Section 4)
 
-Drag an **on-MS ROI** covering the sample region to analyze. Switch previews to check that the region is appropriate across selected bands and patterns, then commit it.
+Draw a rectangle inside the metasurface or enter coordinates above the image.
+The default **Start & size** uses X start, Y start, width and height.
+Choose **Start & end** to enter X start, X end, Y start and Y end.
+Coordinates start at zero and exclude the end values. Both formats update the same rectangle.
 
-The ROI is reused within the dataset; different folders can use different regions. Coordinates are pixels, not micrometers. To reuse tracked gold positions, enable **Use Section 3 gold shifts as suggestions**. Preview the boxes and adjust individual X/Y offsets as needed. Redrawing the base clears those edits.
+Click **Crop** when the preview looks right. The rectangle
+follows the horizontal gold shifts from Section 3 across patterns. All bands
+in a pattern share the same crop. Without gold tracking, all patterns use the
+same rectangle.
 
-## 5. Fourier and rolling-ball (Section 5)
+Switch preview patterns to inspect placement. If a shifted rectangle would
+cross an image boundary, adjust the coordinates or redraw it. Correct tracking
+errors in Section 3. Each folder keeps its own rectangle.
 
-**Enable Fourier** and **Enable rolling-ball** both default off. Enable either as appropriate and inspect the preview. Fourier controls frequency-domain filtering; rolling-ball performs flat-field correction. Parameters suitable for one dataset are not necessarily suitable for another.
+## 5. Fourier filtering and flat-field correction
 
-Once satisfied, click **Process all involved bands**. Complete this step even when both optional corrections are disabled. Previewing alone does not commit the batch processing. Wait for completion before moving on.
+Both corrections start off. Choose the preview pattern and band above the two tabs.
+
+1. Check **Enable Fourier filtering** to run **Adaptive peaks + Butterworth (C)** on the current band. Compare **Original**, **Filtered** and **Removed signal** for lost detail.
+   - In **FFT + peaks**, cyan pairs are active. Click either member of a pair to toggle it. Shift-click to add a missed frequency. **Restore automatic** clears manual edits for this band.
+   - The low-pass starts at 0.35 cycles/pixel and order 4. **Use recommended** updates the cutoff and order for all bands by default. Existing switches and peak selections stay unchanged. Under **Advanced settings**, uncheck **Suggest order and cutoff together** to keep a fixed order, or select **Current band** to limit the scope. **Adaptive peaks only (D)** skips the low-pass.
+   - If grid lines remain along an edge and your crop is fully inside the MS, try **Advanced settings → Use neighboring MS pixels for padding**. Check the four reported widths and **Diagnostics → Padding geometry**. The app reflects pixels wherever the estimated margin runs out. Leave this off when the material boundary is uncertain.
+   - To enable Fourier filtering on every band, including baseline references, open **Parameter assignment** and click **Apply current settings to all bands** under Fourier filtering. You can then adjust individual bands.
+   - **General** detects peaks separately for each band. The original **Biresonant preset** is available under **Advanced settings**.
+2. **Flat-field correction** shares settings across bands and estimates a background for each image separately. Enable the correction to start with **Robust plane** for tilt. Compare **Before correction**, **Estimated background** and **Corrected**. Use **Robust quadratic** for curvature or **Rolling ball** for a local background.
+3. Check the band counts at the bottom. Click **Process all bands** or **Continue without correction** to commit the batch and advance to Section 6.
+
+Each tab has **Advanced settings**. Expand **Diagnostics** for plots and CSV export, **Parameter assignment** for grouping or copying settings, and **Validation tools** to test signal recovery and sweep parameters. Save validation results before changing images or settings.
+
+For an example of circular artifacts in the fitted background, see the [rolling-ball comparison](../output/rolling_ball_diagnostic.png). The image illustrates how a bright point can affect a large neighborhood. The current outlier option edits only the fitting copy.
 
 ## 6. Calculate absorbance (Section 6)
 
-1. Choose an analyte-free reference method: a manually drawn ROI, or brightest/darkest pixels.
-2. For the manual method, select a region without the target analyte. For an extreme-pixel method, choose the reference band and pixel count, then inspect the marked positions. Within each pattern, those positions are reused across bands, but each image calculates its own reference mean.
-3. Calculate absorbance and inspect the image and reference mean.
+1. **Cellpose-SAM + robust selection** previews the current pattern automatically. It uses the [tracking Python environment](README_SEGMENTATION.md#install-and-launch). Choose **Robust automatic** for threshold-based selection without Cellpose, or draw a shared ROI.
+2. With **Joint**, Cellpose segments 1555 and 1658 cm⁻¹ separately. Detection in either band excludes that location. If only one is available the app selects it. If both are missing, check the suggested center or choose any processed band. Choose **Brighter** when cell-free MS appears bright.
+3. Check that cyan reference pixels lie outside the green cell coverage contours. The optional red overlay shows holes inside individual cell masks. **Advanced settings** includes a 2 px boundary margin and a minimum of 25 reference pixels. If a band has no detections or the reference is too small, review the band and settings or draw a manual ROI.
+4. Click **Calculate absorbance** to run the remaining patterns. Elapsed time and the estimated time left for segmentation appear above the preview. **Cancel** stops after the current image. A retry reuses completed predictions with matching settings.
+5. Each pattern shares its reference coordinates across bands. Each image computes its own reference (median by default). Inspect the pixel count, mask overlap and baseline reference offset. The project saves the final Cellpose-assisted reference pixels. Run tracking segmentation separately on baseline-corrected absorbance.
 
 With gold, A = −log₁₀(R<sub>corrected</sub> / R₀). Without gold, A = −log₁₀(I<sub>corrected</sub> / I<sub>bg</sub>). The denominator is the current image's spatial reference, not a reference wavenumber from Section 2.
 
 If all centers have baseline correction disabled, use **Continue to CNR**; Section 7 is marked **Skipped**. Otherwise proceed to Section 7.
+
+For a highly confluent field, compare the cyan selection across representative early and late patterns. A warning about weak separation means the intensity classes overlap. Check each band separately before accepting the joint mask. A high pixel count alone cannot establish that the pixels are cell-free.
 
 ## 7. Baseline correction (Section 7)
 
 Click **Calculate baseline correction**, compare before/after images, and inspect individual pixel fits as needed.
 
 Only centers enabled in Section 2 produce after-baseline images. Disabled centers retain their original absorbance, without a fabricated after-baseline result. Mixed configurations process only the enabled centers.
+
+For later single-cell analysis, include the baseline-corrected stage CSVs in Section 10 and prepare a single-band grayscale time series. Follow the [segmentation guide](README_SEGMENTATION.md#choosing-the-input-for-tracking) to generate fresh labels.
 
 Before/after colorbars are independently calculated from their images by default. Compare numerical values and ticks, not just apparent brightness.
 
@@ -139,7 +181,7 @@ CNR uses the target mean, background mean, and background standard deviation. In
 
 ## 9. Timelapse (Section 9, optional)
 
-Select the stage, wavenumber, pattern range, and frame rate, then build and inspect the preview. Use **Skip Timelapse** if no video is needed.
+Select the stage, wavenumber, pattern range, and frame rate, then build and inspect the preview. Use **Horizontal flip** and **Vertical flip** independently or together. Changes apply immediately to playback and the next MP4 export. Section 8 has its own orientation settings. Use **Skip Timelapse** if no video is needed.
 
 One colorbar range applies to the entire video. At default percentiles, limits use the global minimum and maximum across **all included patterns at the selected wavenumber and stage**. Changing stage or wavenumber establishes a new range; before/after-baseline stages are not mixed. Percentile limits also use the included video data.
 
@@ -154,6 +196,8 @@ Enter a ZIP filename and open the export-content options. **Required reproductio
 | Lightweight reproducible settings (default) | Required processing settings, selections, verification information, and default summary tables; no embedded full raw arrays or large stage image matrices |
 | Complete reproducible project | Raw input arrays and all optional outputs, suitable for archiving without the original input directory; potentially large |
 | Custom export | Select raw arrays, stage CSVs, auxiliary arrays, and tables; required items cannot be deselected |
+
+Cellpose-assisted projects preserve the exact final reference coordinates and method settings. Reproduction uses those coordinates. Intermediate contours remain in memory during the original session. Applying settings to new data runs a new segmentation. With **Robust automatic**, the optional threshold-based geometry has its own [mask files](README_PROCESSING.md#robust-automatic-and-shared-intensity-checks).
 
 Stage CSV names start with `[1]_` through `[6]_` in processing order (raw, reflectance, Fourier, flat-field, absorbance, baseline). Auxiliary files share their stage number; skipped stages leave gaps. The combined spectrum table is `spectrum/[1]_full_spectrum.csv`. Stage CSVs contain numeric matrices. Download PNGs using the corresponding image button. Line profiles, videos, and complete display state are not automatically restored from the project.
 
@@ -191,8 +235,8 @@ Double-click a tab name to rename it. Its **×** button removes that dataset fro
 | --- | --- | --- |
 | 2 | Center/reference wavenumbers and baseline configuration | Off |
 | 3 | Gold normalization parameters | On |
-| 5 | Fourier / rolling-ball parameters | Off |
-| 6 | Analyte-free selection method and related parameters | On |
+| 5 | Fourier / flat-field parameters | Off |
+| 6 | Reference method, model settings, polarity, margin and pixel limits. Selection bands and ROIs stay local. | On |
 
 Sharing switches apply across the workspace; spatial ROIs remain independent. Disable the corresponding switch when folders need different settings. Re-enabling sharing uses the first folder that completed that Section and may require recalculation in other folders.
 

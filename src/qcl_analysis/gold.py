@@ -1,13 +1,12 @@
 """Gold-strip localization and reference estimators on full-image (y, x) pixels."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 from scipy.ndimage import find_objects, gaussian_filter, label
 
 from .cropping import validate_roi
 from .roi import ROI
-
 
 DEFAULT_GOLD_INSET = 3
 
@@ -18,15 +17,104 @@ def sides(position):
     return ("left", "right") if position == "both" else (position,)
 
 
+@dataclass(frozen=True, slots=True)
+class GoldROI(ROI):
+    """Half-open bounds at mid-height, with horizontal drift per image row."""
+
+    slope: float = 0.0
+
+    def __post_init__(self):
+        ROI.__post_init__(self)
+        if not np.isfinite(self.slope) or abs(self.slope) > 1:
+            raise ValueError("Invalid gold tilt. Draw the ROI manually.")
+
+    def offset(self, rows):
+        middle = (self.y_min + self.y_max - 1) / 2
+        return np.floor((rows - middle) * self.slope + 0.5).astype(int)
+
+    def bounds(self):
+        offsets = self.offset(np.array([self.y_min, self.y_max - 1]))
+        return ROI(
+            self.x_min + int(offsets.min()),
+            self.x_max + int(offsets.max()),
+            self.y_min,
+            self.y_max,
+        )
+
+    def record(self):
+        data = asdict(self)
+        if not self.slope:
+            del data["slope"]
+        return data
+
+
+def _strip_candidate(smooth, component, x, y):
+    """Fit parallel edges to row spans, rejecting short, broad or irregular blobs."""
+    height, width = smooth.shape
+    h = y.stop - y.start
+    rows = np.arange(y.start, y.stop)
+    left = x.start + component.argmax(axis=1)
+    right = x.stop - component[:, ::-1].argmax(axis=1)
+    widths = right - left
+    w = np.median(widths)
+    if not (5 <= w <= 32 and h >= 2 * w):
+        return None
+    # Fit the midpoint of each pair of edges, then discard rows with distorted
+    # widths or off-axis centers. The strip may stop before either image edge.
+    centers = (left + right) / 2
+    good = (component.sum(axis=1) >= widths * 0.8) & (
+        abs(widths - w) <= max(2, 0.25 * w)
+    )
+    for _ in range(2):
+        if good.sum() < 0.8 * h:
+            return None
+        slope, intercept = np.polyfit(rows[good], centers[good], 1)
+        good &= abs(centers - (slope * rows + intercept)) <= 1.5
+    if good.sum() < 0.8 * h or abs(slope) > 0.5:
+        return None
+    if abs(slope) * (h - 1) < 1:
+        slope = 0.0
+    # Identify the common interior after digitally aligning the measured rows.
+    offsets = np.floor((rows - rows.mean()) * slope + 0.5).astype(int)
+    lo = int(np.ceil(np.percentile((left - offsets)[good], 95)))
+    hi = int(np.floor(np.percentile((right - offsets)[good], 5)))
+    if hi - lo < 5 or lo + offsets.min() < 0 or hi + offsets.max() > width:
+        return None
+    yy = rows[good, None]
+    xx = offsets[good, None] + np.arange(lo, hi)
+    signal = np.median(smooth[yy, xx], axis=1)
+    # Require dark flanks on both available sides, without assuming a gap width.
+    contrasts = []
+    for edge, step in ((lo, -1), (hi - 1, 1)):
+        flank = offsets[good, None] + edge + step * np.arange(1, 7)
+        valid = (flank >= 0) & (flank < width)
+        usable = valid.any(axis=1)
+        if usable.sum() < 0.5 * len(signal):
+            continue
+        samples = smooth[yy, flank.clip(0, width - 1)]
+        background = np.nanmedian(np.where(valid, samples, np.nan)[usable], axis=1)
+        contrasts.append(np.median(signal[usable] - background))
+    center = np.median(signal)
+    if not contrasts or center <= 0 or min(contrasts) < 0.04 * center:
+        return None
+    score = (
+        good.mean()
+        * np.sqrt(h / height)
+        * np.exp(-abs(w - 15) / 9)
+        * min(contrasts)
+        * center
+    )
+    region = GoldROI(lo, hi, y.start, y.stop, float(slope))
+    return score, region
+
+
 def detect_gold(image, position, margin=DEFAULT_GOLD_INSET):
-    """Rank compact bright strips at several thresholds. Never assume an MS gap."""
+    """Detect tilted gold strips without assuming a fixed gap or full-height patch."""
     if not isinstance(margin, int) or margin < 0:
         raise ValueError("Gold margin must be a nonnegative pixel count.")
     smooth = gaussian_filter(image.astype(float), 0.8)
     height, width = smooth.shape
     candidates = {}
-    # Absolute contrast levels catch unequal strips even if gold occupies much
-    # of the frame. Percentiles handle very narrow strips and isolated hot spots.
     floor, peak = np.percentile(smooth, [50, 99.9])
     levels = np.r_[
         floor + (peak - floor) * np.array([0.3, 0.5, 0.7]),
@@ -36,57 +124,63 @@ def detect_gold(image, position, margin=DEFAULT_GOLD_INSET):
         objects, _ = label(smooth > level)
         for idx, bounds in enumerate(find_objects(objects), start=1):
             y, x = bounds
-            w, h = x.stop - x.start, y.stop - y.start
-            if not (5 <= w <= 32 and h >= 6):
+            if x.stop - x.start < 5 or y.stop - y.start < max(12, 0.10 * height):
                 continue
-            fill = np.mean(objects[bounds] == idx)
-            if fill < 0.72:
+            candidate = _strip_candidate(smooth, objects[bounds] == idx, x, y)
+            if candidate is None:
                 continue
-            side = "left" if x.start + x.stop < width else "right"
-            # Require a strip brighter than its surroundings, including on the MS side.
-            neighbors = np.hstack(
-                [
-                    smooth[y, max(0, x.start - 6) : x.start],
-                    smooth[y, x.stop : x.stop + 6],
-                ]
-            )
-            if not neighbors.size:
-                continue
-            center = np.median(smooth[bounds])
-            contrast = center - np.median(neighbors)
-            if contrast <= max(abs(center), 1.0) * 1e-6 or center <= 0:
-                continue
-            score = (
-                fill
-                * np.sqrt(h / height)
-                * np.exp(-abs(w - 15) / 9)
-                * contrast
-                * center
-            )
-            if side not in candidates or score > candidates[side][0]:
-                candidates[side] = (score, x, y)
+            score, r = candidate
+            side = "left" if r.x_min + r.x_max < width else "right"
+            candidates.setdefault(side, []).append(candidate)
     result = {}
     for side in sides(position):
         if side not in candidates:
             raise ValueError(f"No clear {side} gold strip. Draw the ROI manually.")
-        _, x, y = candidates[side]
-        if min(x.stop - x.start, y.stop - y.start) <= 2 * margin:
+        best, r = max(candidates[side], key=lambda item: item[0])
+        for score, other in candidates[side]:
+            # Thresholds often produce several fits to the same strip. A
+            # separate strip of similar quality needs a human decision.
+            if score >= 0.9 * best and (
+                other.bounds().x_max <= r.bounds().x_min
+                or other.bounds().x_min >= r.bounds().x_max
+                or other.y_max <= r.y_min
+                or other.y_min >= r.y_max
+            ):
+                raise ValueError(
+                    f"Ambiguous {side} gold strips. Draw the ROI manually."
+                )
+        if min(r.x_max - r.x_min, r.y_max - r.y_min) <= 2 * margin:
             raise ValueError(
                 "Detection margin is too large. Reduce it or draw manually."
             )
-        result[side] = asdict(
-            ROI(x.start + margin, x.stop - margin, y.start + margin, y.stop - margin)
-        )
+        result[side] = GoldROI(
+            r.x_min + margin,
+            r.x_max - margin,
+            r.y_min + margin,
+            r.y_max - margin,
+            r.slope,
+        ).record()
     return result
 
 
-def _shift(reference, current, roi, limit):
+def _profile(image, roi):
+    rows = np.arange(roi.y_min, roi.y_max)
+    if not roi.slope:
+        return np.median(image[roi.y_min : roi.y_max], axis=0)
+    # Rectify only the matching profile. Do not resample the measurement.
+    width = image.shape[1]
+    columns = np.arange(width) + roi.offset(rows)[:, None]
+    valid = (columns >= 0) & (columns < width)
+    values = image[rows[:, None], columns.clip(0, width - 1)]
+    return np.nanmedian(np.where(valid, values, np.nan), axis=0)
+
+
+def _shift(reference, current, roi, limit, reference_profile=None):
     """Match the strip and its flanks with normalized 1-D correlation."""
-    validate_roi(reference, roi)
+    validate_roi(reference, roi.bounds())
     width = reference.shape[1]
-    rows = slice(roi.y_min, roi.y_max)
-    a = np.median(reference[rows], axis=0)
-    b = np.median(current[rows], axis=0)
+    a = _profile(reference, roi) if reference_profile is None else reference_profile
+    b = _profile(current, roi)
     lo, hi = max(0, roi.x_min - 12), min(width, roi.x_max + 12)
     # Search beyond the allowed displacement to distinguish excess drift from a boundary fit.
     scores = []
@@ -125,16 +219,19 @@ def gold_plan(raw, patterns, settings, *, committed=None):
             "Check gold tracking mode, reference pattern, band and maximum shift."
         )
     reference = raw[ref, band]
-    base = {s: ROI(**settings["rois"][s]) for s in names}
+    base = {s: GoldROI(**settings["rois"][s]) for s in names}
     for roi in base.values():
-        validate_roi(reference, roi)
+        validate_roi(reference, roi.bounds())
+    profiles = {}
+    if mode == "auto" and committed is None:
+        profiles = {s: _profile(reference, r) for s, r in base.items()}
     plan = {}
     for pattern in patterns:
         image = raw[pattern, band]
         try:
             if committed is not None:
                 record = committed[pattern]
-                regions = {s: ROI(**record["rois"][s]) for s in names}
+                regions = {s: GoldROI(**record["rois"][s]) for s in names}
             else:
                 edits = (
                     settings.get("overrides", {}).get(pattern)
@@ -143,39 +240,43 @@ def gold_plan(raw, patterns, settings, *, committed=None):
                 )
                 dx = 0
                 if mode == "auto" and pattern != ref and not edits:
-                    shifts = [_shift(reference, image, r, limit) for r in base.values()]
+                    shifts = [
+                        _shift(reference, image, r, limit, profiles[s])
+                        for s, r in base.items()
+                    ]
                     if max(shifts) - min(shifts) > 3:
                         raise ValueError(
                             "Left and right shifts disagree by more than 3 px"
                         )
                     dx = int(np.rint(np.mean(shifts)))
                 if edits:
-                    regions = {s: ROI(**edits[s]) for s in names}
-                    dx = int(
-                        np.rint(
-                            np.mean(
-                                [
-                                    (r.x_min + r.x_max - base[s].x_min - base[s].x_max)
-                                    / 2
-                                    for s, r in regions.items()
-                                ]
-                            )
-                        )
-                    )
+                    regions = {s: GoldROI(**edits[s]) for s in names}
+                    # A local manual rectangle may sample a different part of a
+                    # sloping strip. Compare centers at its own mid-height.
+                    shifts = []
+                    for side, region in regions.items():
+                        r = base[side]
+                        dy = (region.y_min + region.y_max - r.y_min - r.y_max) / 2
+                        change = (region.x_min + region.x_max - r.x_min - r.x_max) / 2
+                        shifts.append(change - r.slope * dy)
+                    dx = int(np.rint(np.mean(shifts)))
                 else:
                     regions = {
-                        s: ROI(r.x_min + dx, r.x_max + dx, r.y_min, r.y_max)
+                        s: replace(r, x_min=r.x_min + dx, x_max=r.x_max + dx)
                         for s, r in base.items()
                     }
                 record = {
-                    "rois": {s: asdict(r) for s, r in regions.items()},
+                    "rois": {s: r.record() for s, r in regions.items()},
                     "dx": dx,
                     "dy": 0,
                     "manual": bool(edits),
                 }
             for r in regions.values():
-                validate_roi(image, r)
-            if len(names) == 2 and regions["left"].x_max > regions["right"].x_min:
+                validate_roi(image, r.bounds())
+            if (
+                len(names) == 2
+                and regions["left"].bounds().x_max > regions["right"].bounds().x_min
+            ):
                 raise ValueError(
                     "Left and right gold ROIs must be separate and ordered."
                 )
@@ -242,9 +343,10 @@ def gold_reference(image, regions, settings, *, selection_image=None, saved=None
         raise ValueError("Choose pooled pixels or equal ROI weights.")
     pools = {}
     for side in sides(settings["position"]):
-        roi = ROI(**regions[side])
-        validate_roi(image, roi)
+        roi = GoldROI(**regions[side])
+        validate_roi(image, roi.bounds())
         y, x = np.mgrid[roi.y_min : roi.y_max, roi.x_min : roi.x_max]
+        x += roi.offset(y)
         pools[side] = np.column_stack((y.ravel(), x.ravel()))
     all_pixels = np.concatenate(list(pools.values()))
     if saved is None:
@@ -259,8 +361,11 @@ def gold_reference(image, regions, settings, *, selection_image=None, saved=None
     stats = {}
     y, x = pixels.T
     for side, pool in pools.items():
-        r = ROI(**regions[side])
-        inside = (x >= r.x_min) & (x < r.x_max) & (y >= r.y_min) & (y < r.y_max)
+        r = GoldROI(**regions[side])
+        local_x = x - r.offset(y)
+        inside = (
+            (local_x >= r.x_min) & (local_x < r.x_max) & (y >= r.y_min) & (y < r.y_max)
+        )
         stats[side] = summarize_gold(values[inside], len(pool), settings["statistic"])
     if sum(s["selected"] for s in stats.values()) != len(pixels):
         raise ValueError("Saved gold pixels must lie within the committed ROIs.")

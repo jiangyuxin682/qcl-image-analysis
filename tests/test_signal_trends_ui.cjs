@@ -38,3 +38,15 @@ test('gold chart is shown only for committed normalization; no-gold labels use i
   c.api=async()=>({...data,has_gold:false});await c.refreshSignalTrends();
   assert.match($('#r0-trend-title').textContent,/I_bg/);assert.match($('#median-trend-title').textContent,/Median I/);
 });
+test('temporal QC shows committed counts, Jaccard and baseline offset and clears after edits',async()=>{
+  const {c,plots,tables,$}=setup();
+  c.api=async()=>({...data,records:[{...data.records[0],statistic:'median',pixel_count:45,mask_jaccard:null,
+    baseline_reference_offset:.002,reference_warning:'Check the mask'}]});
+  await c.refreshSignalTrends();
+  assert.deepEqual(plots.slice(0,3).map(p=>p[2]),['pixel_count','mask_jaccard','baseline_reference_offset']);
+  assert.match($('#reference-trend-status').textContent,/median.*pattern0/);
+  assert.equal(tables[0][0].offset,.002);
+  assert.equal($('#r0-temporal').hidden,false);
+  c.clearSignalTrends(7);
+  assert.equal($('#r0-temporal').hidden,true);
+});

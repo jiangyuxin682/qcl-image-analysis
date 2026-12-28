@@ -2,10 +2,10 @@
 <!-- Local processing UI: discover filenames, configure spectral roles, and apply shared ROIs through the notebook 06 pipeline. -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QCL · Processing Workbench</title><link rel="stylesheet" href="/styles.css"></head>
 <body>
-<aside><div class="brand"><span class="logo">Q</span><div><b>QCL</b><small>PROCESSING WORKBENCH</small></div></div><nav id="navigation"></nav><div class="sidebar-note">Local processing · Raw files preserved<br><br>Raw → Optional reflectance → Fourier → Rolling ball → Absorbance → Baseline</div></aside>
+<aside><div class="brand"><span class="logo">Q</span><div><b>QCL</b><small>PROCESSING WORKBENCH</small></div></div><nav id="navigation"></nav><div class="sidebar-note">Local processing · Raw files preserved<br><br>Raw → Optional reflectance → Fourier → Flat-field → Absorbance → Baseline</div></aside>
 <main><header><div><small class="eyebrow">MULTISPECTRAL IMAGE ANALYSIS</small><h1 id="page-title">Import data &amp; inspect full spectrum</h1></div><span id="session-status" class="badge">Waiting for data</span></header>
 <div id="notice" role="status" hidden></div>
-<div id="batch-progress" class="card" hidden role="status"><h3>Batch processing progress</h3><progress id="batch-bar" max="100" value="0" style="width:100%"></progress><p id="batch-detail"></p></div><div id="preview-controls" class="toolbar" hidden><label>Preview pattern<select id="preview-pattern"></select></label><label>Preview wavenumber · cm⁻¹<select id="preview-band"></select></label><label>Display range · percentiles<div class="inline"><input id="display-low" type="number" value="0" min="0" max="99"><span>—</span><input id="display-high" type="number" value="100" min="1" max="100"></div></label><button id="refresh-view" class="secondary">Refresh image</button><small>Preview changes do not affect the batch processing range.</small></div>
+<div id="batch-progress" class="card" hidden role="status"><h3>Batch processing progress</h3><progress id="batch-bar" max="100" value="0" style="width:100%"></progress><button id="s5-cancel" hidden class="secondary">Cancel operation</button><p id="batch-detail"></p></div><div id="preview-controls" class="toolbar" hidden><label>Preview pattern<select id="preview-pattern"></select></label><label>Preview wavenumber · cm⁻¹<select id="preview-band"></select></label><label>Display range · percentiles<div class="inline"><input id="display-low" type="number" value="0" min="0" max="99"><span>—</span><input id="display-high" type="number" value="100" min="1" max="100"></div></label><button id="refresh-view" class="secondary">Refresh image</button><small>Preview changes do not affect the batch processing range.</small></div>
 <section data-step="1"><div id="multi-folder-option" class="card"><label class="check"><input id="multi-folder-mode" type="checkbox">Compare multiple folders in dataset tabs</label><p class="hint">Each folder keeps its own patterns, ROIs and color scales. Parameter sharing can be switched on or off in Sections 2, 3, 5 and 6.</p><a id="open-multi-folder" class="secondary" href="/compare" hidden>Open multi-folder comparison →</a></div><div class="intro"><span>01 · IMPORT DATA &amp; INSPECT FULL SPECTRUM</span><h2>Import data &amp; inspect full spectrum</h2><p>Choose a stacks folder, one pattern folder, or a CSV file. All matching spectral images will be detected.</p></div>
 <div class="card"><h3>Choose raw data</h3><label>Input type<select id="data-input-kind"><option value="folder">Data folder</option><option value="files">Spectral CSV files</option></select></label><label id="data-folder-label">Local data folder<span class="file-picker"><button id="data-folder" type="button" class="file-picker-button" aria-describedby="data-folder-path">Choose Folder</button><span id="data-folder-path" class="file-picker-status" aria-live="polite">No folder chosen</span></span></label><label id="data-files-label" hidden>Spectral CSV files<input id="data-files" type="file" accept=".csv,text/csv" multiple></label><p class="hint">Choose a stacks, pattern, or acquisition folder. For CSV selection, select all required bands from one pattern; the browser cannot read unselected sibling files. Folders are read directly from disk without an upload limit. CSV files are streamed to temporary disk storage. Keep the source folder available during processing.</p><button id="discover" class="primary">Import files and detect wavenumbers →</button></div>
 <div id="reproduce-import" class="card"><h3>Import processing ZIP</h3><p>Reproduce a saved project using embedded or matching external raw data, or apply saved settings to new raw data. Successful import replaces this dataset session; invalid packages leave it unchanged.</p><label>Processing project ZIP<input id="reproduce-file" type="file" accept=".zip,application/zip"></label><div id="project-import-options"></div><button id="reproduce" class="primary">Reproduce processing →</button><p class="hint">Up to 1 GiB compressed / 4 GiB expanded. Legacy result-only ZIPs need to be re-exported. Videos and line profiles are not restored. Use the multi-folder workspace to import multi-dataset ZIPs.</p></div>
@@ -100,42 +100,51 @@
 </section>
 <section data-step="2" hidden><div class="intro"><span>02 · SPECTRAL CONFIGURATION</span><h2>Select center wavenumbers and baseline references</h2><p>Enable baseline correction separately for each center, or turn it off when reference bands are unavailable. Enabled centers need at least two distinct references bracketing the center; two references interpolate, while more use pixelwise least-squares fitting.</p></div>
 <div class="columns"><div id="section2-band-slot"><div id="spectral-band-editor" class="card"><h3>Center wavenumbers</h3><div id="center-options" class="chips"></div><div id="reference-mapping"></div><div class="callout" id="involved-bands">Select centers and reference bands.</div></div></div>
-<div class="card"><h3>Patterns to process</h3><button id="select-complete" class="secondary">Select all complete patterns</button><button id="unselect-patterns" class="secondary">Unselect all</button><div class="toolbar pattern-range"><label>Start pattern index<input id="pattern-start" type="number" min="0" step="1" placeholder="0"></label><label>End pattern index<input id="pattern-end" type="number" min="0" step="1" placeholder="100"></label><button id="select-pattern-range" class="secondary">Select range</button></div><p class="hint">Range includes both endpoints and replaces the current selection. Missing or incomplete patterns are skipped. You can adjust individual checkboxes afterwards.</p><div id="pattern-options" class="scroll"></div><p class="hint">Patterns missing required bands cannot be selected.</p><div id="gold-settings" class="fields"><label>Brightest reference pixels<input id="reference-pixels" type="number" value="100" min="1"></label><label>QC robust-z threshold<input id="qc-z" type="number" value="5" step="0.1"></label><label>QC minimum relative deviation<input id="qc-deviation" type="number" value="0.1" step="0.01"></label></div></div></div>
+<div class="card"><h3>Patterns to process</h3><button id="select-complete" class="secondary">Select all complete patterns</button><button id="unselect-patterns" class="secondary">Unselect all</button><div class="toolbar pattern-range"><label>Start pattern index<input id="pattern-start" type="number" min="0" step="1" placeholder="0"></label><label>End pattern index<input id="pattern-end" type="number" min="0" step="1" placeholder="100"></label><button id="select-pattern-range" class="secondary">Select range</button></div><p class="hint">Range includes both endpoints and replaces the current selection. Missing or incomplete patterns are skipped. You can adjust individual checkboxes afterwards.</p><div id="pattern-options" class="scroll"></div><p class="hint">Patterns missing required bands cannot be selected.</p></div></div>
 <button id="configure" class="primary">Confirm centers, references and patterns →</button></section>
 <section data-step="3" hidden>
 <div class="intro"><span>03 · NORMALIZATION</span><h2>Gold reference and reflectance</h2>
 <p>Each image is divided by its own raw gold signal. Without gold, processing uses raw intensity.</p></div>
 <div class="gold-layout">
 <div class="card" id="gold-controls">
-<label>Gold patch reference<select id="has-gold"><option value="">Choose an option</option><option value="yes">Yes · calculate relative reflectance</option><option value="no">No · use raw intensity</option></select></label>
-<div id="gold-options" hidden>
-<label>Selection method<select id="gold-method"><option value="manual">Manual gold ROI</option><option value="automatic">Automatic gold detection</option><option value="global">Global brightest N · legacy</option></select></label>
+<label>Gold patch reference<select id="has-gold"><option value="yes">Yes · calculate relative reflectance</option><option value="no">No · use raw intensity</option></select></label>
+<div id="gold-options">
 <div id="gold-regions">
+<input type="hidden" id="gold-position" value="right">
+<fieldset class="gold-side"><legend>Gold position</legend>
+<div><label><input type="radio" name="gold-side" value="left">Left</label>
+<label><input type="radio" name="gold-side" value="right" checked>Right</label>
+<label><input type="radio" name="gold-side" value="both">Both</label></div></fieldset>
+<p id="gold-mode-hint" role="status"></p>
+<button class="secondary" id="reset-gold">Restore automatic ROI</button>
+<div id="gold-plan">
+<div class="gold-summary"><h3>Gold tracking</h3><span id="gold-status" role="status"></span></div>
+<dl><dt>Reference</dt><dd id="gold-reference"></dd>
+<dt>Patterns tracked</dt><dd id="gold-count"></dd>
+<dt>X shift range</dt><dd id="gold-range"></dd>
+<dt>Manual adjustments</dt><dd id="gold-manual"></dd>
+<dt>Tracking failures</dt><dd id="gold-failures"></dd></dl>
+<div id="gold-issues"></div>
+<details id="gold-details"><summary>View tracking details</summary>
+<canvas class="chart" id="gold-shift-chart" role="img" aria-label="Gold X shift in pixels versus pattern"></canvas>
+<div id="gold-shift-table" class="table-wrap"></div></details>
+</div>
+<details id="gold-advanced"><summary>Advanced settings</summary>
 <div class="fields">
-<label>Gold position<select id="gold-position"><option value="right">Right</option><option value="left">Left</option><option value="both">Both</option></select></label>
-<label>Combine sides<select id="gold-weighting"><option value="pooled">Pooled pixels</option><option value="equal">Equal ROI weights</option></select></label>
-<label>Statistic<select id="gold-statistic"><option value="median">Median</option><option value="mean">Mean</option><option value="trimmed">Trimmed mean</option><option value="brightest">Brightest N</option><option value="percentile">Percentile range mean</option><option value="mad">MAD rejection</option></select></label>
-<label>Trim per tail (%)<input id="gold-trim" type="number" min="0" max="49.99" value="10" step="any"></label>
+<label>Statistic<select id="gold-statistic"><option value="median">Median</option><option value="mean">Mean</option><option value="mad">MAD rejection</option></select></label>
 <label>Robust |z| limit<input id="gold-z" type="number" min="0" value="3.5" step="any"></label>
-<label>Lower percentile<input id="gold-low" type="number" min="0" max="100" value="10" step="any"></label>
-<label>Upper percentile<input id="gold-high" type="number" min="0" max="100" value="90" step="any"></label>
-<label>Pixel selection<select id="gold-selection"><option value="independent">Independent</option><option value="shared">Shared across bands</option></select></label>
-<label>ROI tracking<select id="gold-tracking"><option value="fixed">Fixed ROI</option><option value="auto">Automatic X</option><option value="manual">Manual per pattern</option></select></label>
-<label>Reference pattern<select id="gold-pattern"></select></label>
-<label>Reference band (cm⁻¹)<select id="gold-band"></select></label>
+<label>Combine sides<select id="gold-weighting"><option value="pooled">Pooled pixels</option><option value="equal">Equal ROI weights</option></select></label>
 <label>Max X shift (px)<input id="gold-max" type="number" min="1" value="20"></label>
 <label>Detection inset (px)<input id="gold-margin" type="number" min="0" value="3"></label>
+<label>QC robust-z threshold<input id="qc-z" type="number" min="0" value="5" step="0.1"></label>
+<label>QC minimum relative deviation (%)<input id="qc-deviation" type="number" min="0" value="10" step="0.1"></label>
 </div>
-<p class="hint" id="gold-mode-hint"></p>
-<div class="toolbar"><button class="secondary" id="detect-gold">Detect gold</button><button class="secondary" id="reset-gold">Reset ROI</button>
-<button class="secondary" id="check-gold">Check all positions</button></div>
-<div id="gold-plan" class="table-wrap"></div>
+<p class="hint">Tracking uses the first selected pattern and the lowest included wavenumber. Each image selects its own pixels.</p>
+</details>
 </div>
-<div id="gold-settings-slot"></div>
 </div>
-<button id="normalize" class="primary" disabled>Calculate reflectance</button>
-<button class="secondary" data-go="4">Continue to on-MS region →</button>
 <p id="normalization-status" role="status"></p>
+<button id="normalize" class="primary" disabled>Calculate reflectance</button>
 </div>
 <div class="card">
 <div id="gold-editor" hidden>
@@ -158,24 +167,322 @@
 <details><summary>Reference values</summary><div id="gold-trend-table" class="table-wrap"></div></details></div>
 <div class="card"><h3 id="gold-band-title">Gold signal vs. wavenumber</h3><canvas id="gold-band-chart" class="chart" role="img" aria-label="Gold signal versus wavenumber"></canvas>
 <details><summary>Reference values</summary><div id="gold-band-table" class="table-wrap"></div></details></div></div>
+<details id="gold-qc" class="card"><summary>Reference signals and QC (selected patterns / bands)</summary><canvas id="qc-chart" class="chart"></canvas><div id="qc-table" class="table-wrap"></div></details>
 </section>
-<section data-step="4" hidden><div class="intro"><span>04 · SHARED SPATIAL REGION</span><h2>Select the on-MS region</h2><p>Draw a reference ROI. Optional gold tracking shifts its X position for each pattern; all bands within a pattern share its crop. The crop uses the raw or reflectance input confirmed in Calculate reflectance.</p></div>
-<div class="columns"><div class="card"><div class="toolbar"><h3>Full-image preview</h3><select id="raw-view"><option value="full_reflectance">Reflectance</option><option value="full_raw">Raw · selected gold pixels</option></select></div><div id="crop-preview"></div></div><div class="card"><h3>on-MS coordinates</h3><p class="hint">Drag a rectangle on the left image; the upper bounds are excluded from the ROI.</p><div id="on-coordinates" class="coordinates"></div><label class="check"><input id="reuse-gold" type="checkbox">Use Section 3 gold shifts as suggestions</label>
-<label class="check"><input id="drift-enabled" type="checkbox">Track gold independently in X</label><p class="hint">Draw the ROI on your reference pattern and band. Automatic shifts affect X only. Redrawing the base rectangle clears manual shifts.</p><label>Gold anchor<select id="drift-side"><option value="both">Both sides</option><option value="left">Left gold</option><option value="right">Right gold</option></select></label><label>Maximum X drift · pixels<input id="drift-max" type="number" min="1" value="20"></label><p id="drift-reference" class="hint"></p><button id="preview-drift" class="secondary">Preview crop positions</button><h3 id="ms-current">Adjust current pattern</h3>
-<p class="hint" id="ms-suggestion">Enter offsets from the base rectangle. Crop size stays fixed.</p>
-<div class="fields"><label>X offset (px)<input type="number" id="ms-dx" value="0"></label><label>Y offset (px)<input type="number" id="ms-dy" value="0"></label></div>
-<button id="reset-ms" class="secondary">Reset to suggested position</button>
-<div id="drift-table" class="table-wrap"></div><button id="confirm-crop" class="primary">Confirm crop →</button><div class="callout">Preview crop positions, then change the preview pattern to inspect the adjusted box before confirming.</div></div></div>
-<details id="gold-qc" class="card"><summary>Reference signals and QC (selected patterns / bands)</summary><canvas id="qc-chart" class="chart"></canvas><div id="qc-table" class="table-wrap"></div></details></section>
-<section data-step="5" hidden><div class="intro"><span>05 · IMAGE PROCESSING</span><h2>Fourier filtering and rolling-ball correction</h2><p id="processing-basis">Processing input is selected in Calculate reflectance.</p></div>
-<div class="columns"><div class="card"><h3>Fourier filtering</h3><label class="check"><input id="fourier-enabled" type="checkbox">Enable Fourier filtering</label><label>Filter mode<select id="filter-mode"><option value="notch">Gaussian notch · select spectrum peaks</option><option value="combined">Gaussian notch + elliptical Gaussian low-pass</option><option value="lowpass">Elliptical Gaussian low-pass</option><option value="none">No Fourier filtering</option></select></label>
-<div data-filter="notch"><label>Notch centers · (fy, fx) / cycles per pixel<textarea id="notches" rows="3" placeholder="Click the spectrum on the right to add, e.g.:0, 0.368; 0.132, 0"></textarea></label><p class="hint">Separate coordinate pairs by lines or semicolons. Symmetric frequencies are added automatically.</p><div class="fields"><label>Notch sigma X · cycles/pixel<input id="notch-sigma-x" type="number" value="0.01" step="any" min="0.0001"></label><label>Notch sigma Y · cycles/pixel<input id="notch-sigma-y" type="number" value="0.01" step="any" min="0.0001"></label><label>Suppression strength · 0–1<input id="notch-strength" type="number" value="0.9" min="0" max="1" step="0.05"></label><label>Low-frequency protection radius<input id="protect-radius" type="number" value="0.02" step="0.005"></label></div></div>
-<div data-filter="lowpass" hidden><div class="fields"><label>X cutoff frequency<input id="cutoff-x" type="number" value="0.15" step="0.01" min="0.001" max="0.5"></label><label>Y cutoff frequency<input id="cutoff-y" type="number" value="0.15" step="0.01" min="0.001" max="0.5"></label></div><p class="hint">Units are cycles/pixel and represent the half-amplitude ellipse axes. Smaller values smooth more strongly along that axis; equal values produce a circle.</p></div>
-<label>Fourier boundary padding · pixels<input id="fourier-pad" type="number" value="0" min="0"></label>
-<h3>Rolling-ball flat-field correction</h3><label class="check"><input id="rolling-enabled" type="checkbox">Enable rolling-ball correction</label><div class="fields"><label>Spatial radius · pixels<input id="rb-radius" type="number" value="30" min="1"></label><label><span id="rb-height-unit">Intensity height · signal</span><input id="rb-height" type="number" value="0.05" min="0.0001" step="0.01"></label><label>Feature polarity<select id="rb-polarity"><option value="dark">Dark features / bright background</option><option value="bright">Bright features / dark background</option></select></label><label>Background pre-smoothing sigma<input id="rb-sigma" type="number" value="1" min="0" step="0.5"></label><label>Boundary padding · pixels<input id="rb-pad" type="number" value="0" min="0"></label></div><p class="hint">Correction = post-Fourier signal × median background / estimated background. Larger radii take longer.</p><button id="process" class="primary">Process all involved bands →</button></div>
-<div class="card"><h3>Cropped-image spectrum</h3><label class="check"><input id="inspection-window" type="checkbox" checked>Use a Hann window for spectrum inspection only</label><label>Candidate minimum frequency · cycles/pixel<input id="candidate-min" type="number" value="0.025" min="0" max="0.49" step="0.005"></label><div id="spectrum-preview"></div><p class="hint">Cyan ellipses: notch 1σ widths along X and Y. Dashed green ellipse: low-pass half-amplitude boundary. Padding is spatial, shown separately below.</p><div id="padding-preview"></div><p class="hint">Horizontal fx, vertical fy. The center is zero frequency; click bright peaks to add notches. Windowing only aids inspection and does not change processed data.</p><button id="clear-notches" class="secondary">Clear notch points</button></div></div><div class="card"><h3>Top ten candidate peak pairs</h3><p class="hint">Ranked by FFT amplitude among local maxima outside the central exclusion region. Each row represents a conjugate pair. These are candidates, not an automatic noise classification.</p><div id="peak-list" class="table-wrap"></div></div><div class="card"><h3>Live processing preview</h3><p class="hint">Full-resolution current pattern and band only. Changes update automatically after a short pause. Every image uses its own independently calculated colorbar. Use Process all involved bands to commit the settings.</p><p id="live-status" role="status">Waiting for preview.</p><div id="live-preview" class="three-grid"></div></div></section>
-<section data-step="6" hidden><div class="intro"><span>06 · ABSORBANCE</span><h2>Calculate absorbance</h2><p id="absorbance-basis"></p></div><div class="columns"><div class="card"><div id="r0-preview"></div><p id="r0-preview-status" class="hint"></p></div><div class="card"><h3>Analyte-free reference</h3><div class="callout"><b>Which selection method should I use?</b><ul><li><b>Draw one shared rectangular ROI:</b> use for stationary analytes when a well-defined analyte-free region remains available at the same coordinates across all images.</li><li><b>Brightest pixels in a reference band:</b> use for moving analytes when the analyte-free region is brighter than the analyte in the selected reference band.</li><li><b>Darkest pixels in a reference band:</b> use for moving analytes when the analyte-free region is darker than the analyte in the selected reference band.</li></ul><p>For brightest/darkest selection, each pattern selects its own pixels in its reference band. Those positions are reused across that pattern’s wavenumbers, so check that they remain analyte-free across bands. Review the marked pixels and restrict the search to a rectangle if needed. R<sub>0</sub> is calculated separately for each image.</p></div><label>Selection method<select id="r0-method"><option value="roi">Draw one shared rectangular ROI</option><option value="brightest">Brightest pixels in a reference band</option><option value="darkest">Darkest pixels in a reference band</option></select></label><div id="r0-roi-controls"><div id="r0-coordinates" class="coordinates"></div><p class="hint">Coordinates are relative to the on-MS crop. The same rectangle is applied to all images.</p></div><div id="r0-extreme-controls" hidden><label class="check"><input id="r0-restrict" type="checkbox">Find brightest/darkest pixels only inside a rectangle</label><p class="hint">When enabled, draw a search rectangle on the image. The same search bounds apply to all patterns; each pattern selects its own pixels using its reference band.</p><label>Reference wavenumber for all patterns<select id="r0-all-band"></select></label><button id="r0-apply-all" class="secondary">Apply to all patterns</button><div id="r0-reference-bands" class="scroll"></div><label>Pixels per pattern<input id="r0-count" type="number" value="100" min="1" step="1"></label><p class="hint">Choose a reference wavenumber for each pattern. Its selected pixel positions are shared by all wavenumbers in that pattern; each band computes its own R<sub>0</sub>. Thin cyan crosses mark the pixels used in the current preview.</p></div><button id="calculate" class="primary">Calculate absorbance</button></div></div><div class="card"><h3>Before-and-after processing preview</h3><div id="processing-preview" class="three-grid"></div></div>
-<div class="card"><h3>Temporal signal diagnostics</h3><p id="reference-trend-status" class="hint" role="status"></p><div class="columns"><div><h3 id="r0-trend-title">R₀ vs. pattern</h3><canvas id="r0-trend-chart" class="chart" role="img" aria-label="Analyte-free reference mean versus pattern"></canvas></div><div><h3 id="median-trend-title">Median R vs. pattern</h3><label>Image used for median<select id="median-trend-stage"><option value="median_crop">on-MS crop · before Fourier / rolling ball</option><option value="median_full">Full image · before cropping</option><option value="median_corrected">on-MS crop · after Fourier / rolling ball</option></select></label><canvas id="median-trend-chart" class="chart" role="img" aria-label="Median image signal versus pattern"></canvas></div></div><p class="hint">All plots follow Preview wavenumber. Medians include finite pixels only, before display clipping. R₀ uses the corrected signal at the committed cell-free pixels; calculate absorbance again after changing that selection. All selected patterns are included, even QC-flagged ones.</p><details><summary>Signal values</summary><div id="reference-trend-table" class="table-wrap"></div></details></div>
+<section data-step="4" hidden>
+<div class="intro"><span>04 · SHARED SPATIAL REGION</span><h2>Select the on-MS region</h2>
+<p id="crop-instruction"></p></div>
+<div class="card ms-crop">
+<div class="crop-fields" id="crop-fields">
+<label>Coordinates (px)<select id="crop-format">
+<option value="bounds">Start &amp; end</option>
+<option value="size" selected>Start &amp; size</option>
+</select></label>
+<label>X start<input id="crop-x-start" type="number" min="0" step="1"></label>
+<label id="crop-x-bound" hidden>X end<input id="crop-x-end" type="number" min="2" step="1"></label>
+<label>Y start<input id="crop-y-start" type="number" min="0" step="1"></label>
+<label id="crop-y-bound" hidden>Y end<input id="crop-y-end" type="number" min="2" step="1"></label>
+<label id="crop-x-size">Width<input id="crop-width" type="number" min="2" step="1"></label>
+<label id="crop-y-size">Height<input id="crop-height" type="number" min="2" step="1"></label>
+</div>
+<p class="hint" id="crop-help">Coordinates start at 0. Width and height are in pixels.</p>
+<div class="ms-crop-actions"><p id="crop-status" class="hint" role="status"></p>
+<button id="confirm-crop" class="primary" disabled>Crop →</button></div>
+<div id="crop-preview"></div>
+</div>
+</section>
+<section data-step="5" hidden><div class="intro"><span>05 · IMAGE PROCESSING</span><h2>Fourier filtering and flat-field correction</h2><p id="processing-basis"></p></div>
+<input type="hidden" id="spatial-config">
+<div class="s5-tabs" role="group" aria-label="Processing views">
+<button data-tab="fourier">Fourier filtering</button>
+<button data-tab="flat">Flat-field correction</button>
+<span id="s5-current" class="hint"></span>
+</div>
+<div data-pane="fourier">
+<div class="s5-two s5-fourier">
+<div class="card" id="fft-controls">
+<label class="check"><input id="fourier-enabled" type="checkbox">Enable Fourier filtering</label>
+<label>Filter mode<select id="filter-mode">
+<option value="adaptive_butterworth">Adaptive peaks + Butterworth (C)</option>
+<option value="adaptive">Adaptive peaks only (D)</option>
+<option value="lowpass">Gaussian low-pass</option>
+<option value="notch">Gaussian notch</option>
+<option value="combined">Gaussian notch + low-pass</option>
+</select></label>
+<div id="adaptive-settings">
+<div id="butterworth-settings">
+<label>Butterworth cutoff · cycles/pixel<input id="butterworth-cutoff" type="number" value="0.35" step="0.005" min="0.001" max="0.5"></label>
+<div class="aps-recommend">
+<div><strong id="cutoff-result" role="status">Cutoff recommendation</strong><p id="cutoff-detail" class="hint"></p></div>
+<button id="use-cutoff" class="secondary" disabled>Use recommended</button>
+</div>
+</div>
+<div class="s5-line"><h4>Peak detection</h4><button id="aps-reset" class="secondary" hidden>Restore automatic</button></div>
+<p id="aps-status" role="status"></p>
+<p class="hint" id="adaptive-description"></p>
+<p id="adaptive-check" class="note" hidden>At 1085 cm⁻¹ the grid may be weak. Check the removed signal for cell detail.</p>
+</div>
+<div data-filter="lowpass" hidden><div class="fields"><label>X cutoff frequency<input id="cutoff-x" type="number" value="0.15" step="0.01" min="0.001" max="0.5"></label><label>Y cutoff frequency<input id="cutoff-y" type="number" value="0.15" step="0.01" min="0.001" max="0.5"></label></div><p class="hint">Units are cycles/pixel and represent the half-amplitude ellipse axes. Smaller values increase smoothing.</p></div>
+
+<div id="fft-options">
+<div class="fields">
+<label>Spectrum source<select id="fft-source"><option value="single">Current image</option><option value="mean">Mean magnitude</option><option value="median">Median magnitude</option><option value="persistence">Peak persistence (%)</option></select></label>
+<label>Stripe direction<select id="fft-direction"><option value="all">All directions</option><option value="horizontal">Horizontal stripes</option><option value="vertical">Vertical stripes</option><option value="axes" selected>Both axes</option><option value="grid">Grid / off-axis</option></select></label>
+</div>
+<div hidden id="fft-range" class="s5-three"><label>Start frame<input type="number" id="fft-start" value="0" step="1"></label><label>End frame<input type="number" id="fft-end" value="0" step="1"></label><label>Step<input type="number" id="fft-step" value="1" step="1"></label></div>
+
+<button class="secondary" id="fft-run" hidden>Calculate FFT</button>
+</div>
+<div data-filter="notch">
+<div class="s5-line"><h4>Selected peaks</h4><button id="clear-notches" class="secondary">Clear all</button></div>
+<div id="notch-bank"></div>
+</div>
+<details id="fft-advanced"><summary>Advanced settings</summary>
+<div id="aps-advanced">
+<label>Detection profile<select id="aps-profile"><option value="general">General</option><option value="biresonant">Biresonant preset</option></select></label>
+<div id="aps-general">
+<label>Detection spectrum<select id="aps-source"><option value="median">Median across patterns</option><option value="single">Current image</option></select></label>
+<button id="aps-anchor" class="secondary" hidden>Use displayed pattern as reference</button>
+<div class="fields">
+<label>Detection sensitivity<select id="aps-sensitivity"><option value="conservative">Conservative</option><option value="normal" selected>Normal</option><option value="aggressive">Aggressive</option></select></label>
+<label>Min persistence (%)<input id="aps-persistence" type="number" min="0" max="100" value="70"></label>
+<label>Match tolerance · FFT bins<input id="aps-tolerance" type="number" min="0" max="8" value="2"></label>
+<label>Protected radius · cycles/px<input id="aps-min" type="number" min="0" max="0.499" step="0.005" value="0.025"></label>
+</div>
+<p class="hint">Peak locations are shared across patterns within each band. Edits affect this band only. Each image sets its own attenuation.</p>
+</div>
+<div class="fields">
+<label>APS strength · 0–1<input id="aps-strength" type="number" min="0" max="1" step="0.05" value="1"></label>
+<label id="aps-order-field">Butterworth order<input id="aps-order" type="number" min="1" max="8" step="1" value="4"></label>
+</div>
+<div id="advice-controls">
+<h4>Butterworth recommendation</h4>
+<label class="check"><input type="checkbox" id="advice-joint" checked>Suggest order and cutoff together</label>
+<p class="hint">Search orders 2–6 and cutoffs 0.15–0.45. Uncheck to keep the current order.</p>
+<div class="fields">
+<label>Scope<select id="advice-scope"><option value="all">All bands</option><option value="current">Current band</option></select></label>
+<label>Preference<select id="advice-preference"><option value="balanced">Balanced</option><option value="detail">Detail preservation</option><option value="noise">Noise reduction</option></select></label>
+</div>
+<label class="check"><input type="checkbox" id="advice-protect">Protect small features</label>
+<div id="feature-settings" hidden>
+<div class="fields">
+<label>Minimum FWHM<input id="advice-width" type="number" min="0.01" step="any" value="6"></label>
+<label>Unit<select id="advice-unit"><option value="um">µm</option><option value="px">Pixels</option></select></label>
+<label>Pixel size · µm<input id="advice-pixel" type="number" min="0.001" step="any" value="2"></label>
+<label>Peak recovery (%)<input id="advice-recovery" type="number" value="90" min="1" max="100"></label>
+</div>
+<p class="hint">Simulates an isolated Gaussian through the low-pass alone. Check full processing with Validation tools.</p>
+</div>
+</div>
+</div>
+<div data-filter="notch">
+<h4>New peak pairs</h4>
+<div class="fields">
+<label>Manual notch σ X · cycles/pixel<input id="notch-sigma-x" type="number" value="0.01" step="any" min="0.0001"></label>
+<label>Manual notch σ Y · cycles/pixel<input id="notch-sigma-y" type="number" value="0.01" step="any" min="0.0001"></label>
+<label>New strength · 0–1<input id="notch-strength" type="number" value="0.9" min="0" max="1" step="0.05"></label>
+<label>Low-frequency protection radius<input id="protect-radius" type="number" value="0.02" step="0.005"></label>
+</div>
+<p class="hint">Candidates use estimated widths. Manual clicks elsewhere use the widths above. Expand a selected pair to edit it.</p>
+</div>
+<div id="real-padding-options">
+<label class="check"><input type="checkbox" id="real-padding">Use neighboring MS pixels for padding</label>
+<p class="hint">Checks intensity continuity across bands and excludes known gold regions. Remaining pixels use reflection. Only enable for a crop fully inside the MS.</p>
+<p class="hint" id="real-padding-status" role="status"></p>
+</div>
+<label>Fourier boundary padding · pixels<input id="fourier-pad" type="number" value="16" min="0"></label>
+<div id="inspection-settings">
+<h4>Spectrum and candidate detection</h4>
+<label class="check"><input id="inspection-window" type="checkbox" checked>Hann window for inspection only</label>
+<label class="check"><input id="fft-normalize" type="checkbox" checked>Divide magnitude by absolute image mean</label>
+<label class="check"><input id="fft-exclude" type="checkbox" >Exclude QC-flagged frames</label>
+<div class="fields">
+<label>Min frequency<input type="number" id="candidate-min" value="0.025" step="any"></label>
+<label>Maximum pairs<input type="number" id="fft-limit" value="20" step="1"></label>
+<label>Min local robust z<input type="number" id="fft-z" value="5" step="any"></label>
+<label>Min persistence (%)<input type="number" id="fft-persist" value="70" step="any"></label>
+<label>Axis tolerance<input type="number" id="fft-axis" value="0.015" step="any"></label>
+</div></div>
+</details>
+</div>
+<div class="card" id="adaptive-plot">
+<h3>Spatial frequencies</h3>
+<div class="aps-tabs" id="aps-tabs" hidden>
+<button class="secondary" data-aps-view="peak-map">FFT + peaks</button>
+<button class="secondary" data-aps-view="aps-mask">Adaptive mask</button>
+<button class="secondary" data-aps-view="transmission">Combined mask</button>
+</div>
+<div id="adaptive-preview" aria-live="polite"></div>
+<div id="aps-interaction" hidden>
+<p id="aps-pick" role="status"></p>
+<p class="hint" id="aps-help">Cyan pairs are active. White pairs need review. Click either partner to toggle it, or Shift-click to add a pair. Arrow keys browse pairs and Enter toggles.</p>
+<details><summary>Review peak pairs</summary><div id="aps-pairs" class="table-wrap"></div></details>
+</div>
+</div>
+<div class="card" id="fft-plot" hidden>
+<h3>Spatial frequencies</h3>
+<p id="fft-info" class="hint" role="status"></p>
+<div id="spectrum-preview"></div>
+<p id="fft-pick" role="status"></p>
+<p id="fft-pick-help" class="hint">Click a highlighted pair to add it. Shift-click for manual selection. For crowded peaks, focus the spectrum and use the arrow keys to browse by rank, then press Enter. Cyan marks selected pairs.</p>
+<details><summary>Candidate frequency pairs</summary>
+<p class="hint">Ranked by amplitude × persistence. Check the removed signal for sample details.</p>
+<div id="peak-list" class="table-wrap"></div></details>
+</div>
+</div></div>
+<div data-pane="flat" hidden>
+<div class="card" id="flat-controls">
+<div class="s5-line">
+<label class="check"><input id="rolling-enabled" type="checkbox" >Enable flat-field correction</label>
+<label id="model-choice">Background model<select id="flat-model">
+<option value="plane">Robust plane</option><option value="quadratic">Robust quadratic</option><option value="rolling">Rolling ball</option>
+</select></label>
+</div>
+<div id="flat-settings" hidden>
+<div id="polynomial-options">
+<p class="hint">Start with a plane for sample tilt. Use a quadratic surface for curved illumination.</p>
+<details><summary>Advanced settings</summary>
+<label>Fitting<select id="poly-fitting"><option value="huber">Huber</option><option value="ols">Ordinary least squares</option></select></label>
+<div class="s5-three" id="huber-options"><label>Huber threshold<input type="number" id="poly-huber" value="1.345" step="any"></label>
+<label>Max iterations<input type="number" id="poly-iterations" value="20" step="1"></label>
+<label>Tolerance<input type="number" id="poly-tolerance" value="1e-06" step="any"></label></div>
+</details>
+</div>
+<div id="ball-options" hidden>
+<div class="fields"><label>Spatial radius · pixels<input id="rb-radius" type="number" value="30" min="1"></label>
+<label>Relative height (%)<input type="number" id="height-percent" value="5" step="any"></label>
+<label><span id="rb-height-unit">Intensity height · signal</span><input id="rb-height" type="number" value="0.05" min="0.0001" step="0.01"></label></div>
+<p class="hint" id="height-effective"></p>
+<details><summary>Advanced settings</summary>
+<div class="fields"><label>Kernel height<select id="height-mode"><option value="absolute">Absolute</option><option value="relative" selected>Relative to post-Fourier median</option></select></label>
+<label>Feature polarity<select id="rb-polarity"><option value="dark">Dark features / bright background</option><option value="bright">Bright features / dark background</option></select></label>
+<label>Background pre-smoothing sigma<input id="rb-sigma" type="number" value="1" min="0" step="0.5"></label>
+<label>Boundary padding · pixels<input id="rb-pad" type="number" value="0" min="0"></label></div>
+<div id="rb-outlier-options">
+<label class="check"><input id="rb-reject-bright" type="checkbox" checked>Reject bright outliers in the background fit</label>
+<p class="hint">Before smoothing, replace pixels above the local median by more than 4 robust standard deviations with the 15 × 15 median. The measured image is unchanged.</p>
+</div>
+</details></div>
+<p class="hint">Each image has its own fitted background. Correction uses the median valid background unless a saved project specifies a fixed level.</p>
+</div></div></div>
+<div id="s5-live" class="card">
+<div class="s5-line"><h3>Live preview</h3><span class="hint" id="live-status" role="status"></span></div>
+<div id="live-preview" class="three-grid"></div>
+</div>
+<details id="s5-diagnostics" class="card"><summary>Diagnostics</summary>
+<div id="radial-panel" hidden>
+<h3>Radial power spectrum</h3>
+<p class="hint" id="radial-info"></p>
+<canvas id="radial-chart" class="chart" role="img" aria-label="Radial power after adaptive suppression, noise floor, estimated signal and Butterworth transmission"></canvas>
+<details><summary>Butterworth estimates by band</summary><div class="table-wrap" id="radial-bands"></div></details>
+</div>
+<div class="s5-line"><p class="hint">Noise and spatial variation metrics can include sample structure.</p><button id="metrics-download" class="secondary">Download diagnostics CSV</button></div>
+<details><summary>Set display lower limit to zero</summary><div class="s5-three" id="s5-scales"></div></details>
+<div id="diagnostic-images" class="three-grid"></div>
+<details><summary>Padding geometry</summary><div id="padding-preview"></div></details>
+<div id="s5-metrics"></div>
+<h3>Fit and uniformity</h3><div id="fit-stats"></div>
+<div class="s5-two"><div class="card"><h3>Column medians</h3><canvas class="chart" id="profile-x"></canvas></div><div class="card"><h3>Row medians</h3><canvas class="chart" id="profile-y"></canvas></div></div>
+
+</details>
+<details id="s5-assignment" class="card"><summary>Parameter assignment</summary>
+<p class="hint">Each band uses the same settings across patterns. Changing assignment mode or regrouping starts from the current band's settings. Groups link bands with shared references.</p>
+<div class="s5-two"><div class="card"><h3>Fourier filtering</h3>
+<label>Parameter assignment<select id="fourier-scope"><option value="global">Global</option><option value="grouped">Grouped</option><option value="individual">Individual</option></select></label>
+<div id="fourier-groups"></div></div><div class="card"><h3>Flat-field correction</h3>
+<label>Parameter assignment<select id="rolling-scope"><option value="global">Global</option><option value="grouped">Grouped</option><option value="individual">Individual</option></select></label>
+<div id="rolling-groups"></div></div></div>
+<div class="card"><h3>Effective settings by band</h3><div id="s5-bands" class="table-wrap"></div></div>
+</details>
+<details id="s5-validation" class="card"><summary>Validation tools</summary>
+<div class="s5-two"><div class="card"><h3>Single-band signal injection</h3>
+<p>Inject one dark Gaussian at a time into the preview crop. Compare original, Fourier, flat-field and combined responses. Disabled stages pass through unchanged.</p>
+<label>FWHM · pixels<input type="text" id="val-widths" value="2, 3, 5, 8, 12, 18, 30, 60" step="any"></label>
+<div class="fields"><label>Absorbance amplitude<input type="number" id="val-amplitude" value="0.02" step="any"></label><label>Pixel size (µm)<input type="number" id="val-pixel" value="2" step="any"></label><label>Positions<input type="number" id="val-count" value="20" step="1"></label><label>Random seed<input type="number" id="val-seed" value="42" step="1"></label></div>
+<p class="hint">The same points are used for all trials. Allow 1.5 × the largest width on each side. No R0 or spectral baseline is applied.</p></div>
+<div class="card"><h3>Parameter sweep</h3><label class="check"><input id="val-sweep" type="checkbox" >Test combinations of parameter values</label>
+<p class="hint">Use comma-separated numbers. Blank fields keep the active values. Strength and σ apply to every enabled notch. Cutoff sets the radial Butterworth frequency in C or both Gaussian axes.</p>
+<div class="fields" id="sweep-fields" hidden><label>Notch strength<input type="text" id="sweep-strength" value="" step="any"></label><label>Notch σ<input type="text" id="sweep-sigma" value="" step="any"></label><label>Low-pass cutoff<input type="text" id="sweep-cutoff" value="" step="any"></label><label>Radius (px)<input type="text" id="sweep-radius" value="" step="any"></label><label>Absolute height<input type="text" id="sweep-kernel_height" value="" step="any"></label><label>Relative height (%)<input type="text" id="sweep-height_percent" value="" step="any"></label><label>Polynomial order<input type="text" id="sweep-order" value="" step="any"></label></div>
+<p id="val-cost"></p><button class="primary" id="run-validation">Run validation</button></div></div>
+<div id="val-result" hidden><div class="toolbar"><label>Parameter combination<select id="val-case"></select></label><label>Map and trade-off width (px)<select id="val-width"></select></label><button id="val-download" class="secondary">Download trials CSV</button></div>
+<p class="hint">Lines show medians across valid positions. Width uses equivalent half-height diameter. Integrated response uses a disk of radius 1.5 × FWHM. Noise reduction estimates the decrease in fine-scale variation and can include loss of detail.</p>
+<div id="val-plots" class="s5-two"></div><div class="card"><h3>Median recovery and valid counts</h3><div class="table-wrap" id="val-table"></div></div></div>
+
+</details>
+<div class="s5-summary"><span class="hint" id="s5-coverage"></span>
+<button id="process" class="primary">Continue without correction →</button></div>
+</section>
+<section data-step="6" hidden><div class="intro"><span>06 · ABSORBANCE</span><h2>Calculate absorbance</h2><p id="absorbance-basis"></p></div>
+<div class="card" id="r0-progress" role="status" hidden>
+<button id="r0-cancel" class="secondary">Cancel</button>
+<strong id="r0-phase"></strong>
+<progress id="r0-bar" max="100" aria-label="Reference selection progress"></progress>
+<div id="r0-detail" class="hint"></div>
+</div>
+<div class="columns"><div class="card"><div id="r0-preview"></div><p id="r0-preview-status" class="hint"></p></div><div class="card"><h3>Analyte-free reference</h3>
+<label>Selection method<select id="r0-method">
+<option value="cellpose">Cellpose-SAM + robust selection</option>
+<option value="robust">Robust automatic</option><option value="roi">Draw one shared rectangular ROI</option>
+<option value="brightest">Brightest pixels in a reference band</option><option value="darkest">Darkest pixels in a reference band</option>
+</select></label>
+<div id="r0-extreme-controls">
+<div id="r0-auto">
+<div class="fields">
+<label>Selection band · cm⁻¹<select id="r0-auto-band"></select></label>
+<label>Cell-free MS appears<select id="r0-polarity"><option value="bright">Brighter</option><option value="dark">Darker</option></select></label>
+</div>
+<p class="hint" id="r0-auto-hint">Each pattern uses uniform regions away from edges and extreme signals. Joint selection requires agreement at both bands. Inspect the cyan mask for cells.</p>
+</div>
+<div id="r0-ranked" hidden>
+<label>Reference wavenumber for all patterns<select id="r0-all-band"></select></label>
+<button id="r0-apply-all" class="secondary">Apply to all patterns</button>
+<details><summary>Reference band per pattern</summary><div id="r0-reference-bands" class="scroll"></div></details>
+<label>Pixels per pattern<input id="r0-count" type="number" value="100" min="1" step="1"></label>
+</div>
+<label class="check"><input id="r0-restrict" type="checkbox">Restrict search to a rectangle</label>
+</div>
+<div id="r0-roi-controls" hidden><div id="r0-coordinates" class="coordinates"></div><p class="hint">Draw on the image or enter crop coordinates. All patterns use this rectangle.</p></div>
+<p class="hint">Each pattern shares the same reference positions across bands. Each image has its own reference value.</p>
+<div class="toolbar" style="margin:12px 0" role="group" aria-label="Reference overlays">
+<label class="check" id="r0-overlay-label"><input type="checkbox" id="r0-overlay" checked><span class="r0-key" style="background:#00eaff"></span>Reference pixels</label>
+<label class="check" id="r0-contour-label"><input type="checkbox" id="r0-contour" checked><span class="r0-key" style="background:#24e95a"></span>Detected cell contours</label>
+<label class="check" id="r0-enclosed-label"><input type="checkbox" id="r0-enclosed"><span class="r0-key" style="background:#ff3045"></span>Excluded enclosed regions</label>
+</div>
+<details><summary>Advanced settings</summary><div class="fields">
+<label>Reference statistic<select id="r0-statistic"><option value="median">Median</option><option value="mean">Mean</option><option value="trimmed">Trimmed mean · 10% per tail</option></select></label>
+<label id="r0-min-label">Minimum candidate pixels<input type="number" id="r0-minimum" min="1" step="1" value="25"></label>
+</div>
+<div id="r0-geometry">
+<div id="r0-cellpose" hidden>
+<div class="fields">
+<label>Model<select id="r0-model"><option value="cpsam_v2">Cellpose-SAM v2</option><option value="cpsam">Cellpose-SAM original</option></select></label>
+<label>Device<select id="r0-device"><option value="auto">Auto</option><option value="cpu">CPU</option></select></label>
+<label>Diameter (px) · 0 for native scale<input id="r0-diameter" type="number" min="0" value="0"></label>
+<label>Minimum cell area (px²)<input id="r0-min-size" type="number" min="1" step="1" value="15"></label>
+<label>Flow threshold<input id="r0-flow" type="number" min="0" step="0.1" value="0.4"></label>
+<label>Cell probability threshold<input id="r0-prob" type="number" step="0.1" value="0"></label>
+</div>
+<p class="hint">Only the final reference pixels are saved. Tracking uses a separate segmentation.</p>
+</div>
+<label id="r0-exclude-label" class="check"><input id="r0-exclude" type="checkbox" checked>Exclude cell interiors</label>
+<div id="r0-geometry-options">
+<div class="fields">
+<label id="r0-closing-label">Closing radius (px)<input id="r0-closing" type="number" value="2" min="0" max="64" step="1"></label>
+<label>Cell boundary margin (px)<input id="r0-margin" type="number" value="2" min="0" max="64" step="1"></label>
+</div>
+<p id="r0-closing-hint" class="hint">All enclosed regions are excluded, including gaps surrounded by multiple cells. Joint mode combines both cell masks before closing. Red areas alone cannot confirm detachment.</p>
+</div></div></details>
+<button id="calculate" class="primary" style="margin-top:16px">Calculate absorbance</button></div></div><div class="card"><h3>Before-and-after processing preview</h3><div id="processing-preview" class="three-grid"></div></div>
+<div class="card"><h3>Temporal signal diagnostics</h3><p id="reference-trend-status" class="hint" role="status"></p><div class="columns"><div><h3 id="r0-trend-title">R₀ vs. pattern</h3><canvas id="r0-trend-chart" class="chart" role="img" aria-label="Analyte-free reference versus pattern"></canvas></div><div><h3 id="median-trend-title">Median R vs. pattern</h3><label>Image used for median<select id="median-trend-stage"><option value="median_crop">on-MS crop · before Fourier / flat-field</option><option value="median_full">Full image · before cropping</option><option value="median_corrected">on-MS crop · after Fourier / flat-field</option></select></label><canvas id="median-trend-chart" class="chart" role="img" aria-label="Median image signal versus pattern"></canvas></div></div><div id="r0-temporal" hidden>
+<div class="columns">
+<div><h3>Selected pixels vs. pattern</h3><canvas id="r0-count-chart" class="chart" role="img" aria-label="Selected pixel count"></canvas></div>
+<div><h3>Mask overlap vs. pattern</h3><canvas id="r0-overlap-chart" class="chart" role="img" aria-label="Jaccard overlap with previous selected pattern"></canvas></div>
+</div>
+<h3>Baseline reference offset vs. pattern</h3>
+<canvas id="r0-offset-chart" class="chart" role="img" aria-label="Reference contribution to baseline-corrected absorbance"></canvas>
+<p class="hint">Overlap is the intersection divided by the union with the previous selected pattern in crop coordinates. The first pattern has no overlap value. Offset is the contribution of the reference to absorbance after the Section 7 fit, shown for enabled center bands only. These diagnostics never adjust the data.</p>
+</div>
+<p class="hint">Signal plots follow Preview wavenumber. Values use unclipped data and include QC-flagged patterns.</p><details><summary>Signal values</summary><div id="reference-trend-table" class="table-wrap"></div></details></div>
 <button id="continue-absorbance" class="primary" data-go="7">Continue to baseline correction →</button></section>
 <section data-step="7" hidden><div class="intro"><span>07 · BASELINE CORRECTION</span><h2>Baseline correction</h2><p>Fit the configured reference bands at each pixel for enabled centers only. Centers with baseline correction disabled are listed as skipped. Two references interpolate; more use unweighted linear least squares.</p></div>
 <div class="card"><div id="baseline-mapping" class="table-wrap"></div><button id="calculate-baseline" class="primary">Calculate baseline correction</button></div>
@@ -193,9 +500,10 @@
 <div class="card"><h3 id="reference-summary-title">Analyte-free reference check</h3><div id="r0-table" class="table-wrap"></div></div>
 <button class="primary" data-go="9">Continue to Timelapse →</button></section>
 <section data-step="9" hidden><div class="intro"><span>09 · OPTIONAL TIMELAPSE</span><h2>Timelapse</h2><p>Build a video from selected patterns, or skip this step and export your results.</p><button class="secondary" data-go="10">Skip Timelapse → Export results</button></div>
-<div class="card"><h3>Timelapse for selected patterns</h3><div class="fields"><label>Video wavenumber · cm⁻¹<select id="time-band"></select></label><label>Image stage<select id="time-kind"><option value="raw">Raw signal</option><option value="reflectance">Reflectance before processing</option><option value="fourier">Reflectance after Fourier</option><option value="rolling">Reflectance after rolling ball</option><option value="absorbance">Absorbance before baseline</option><option value="baseline" selected>Absorbance after baseline</option></select></label><label>Start index<input id="time-start" type="number" value="0"></label><label>End index<input id="time-end" type="number" value="0"></label><label>Pattern stride · use every Nth pattern<input id="time-stride" type="number" min="1" step="1" value="1"></label><label>Video contrast · lower percentile<input id="time-low" type="number" min="0" max="99" value="0" step="0.1"></label><label>Video contrast · upper percentile<input id="time-high" type="number" min="1" max="100" value="100" step="0.1"></label><label>Color map<select id="time-cmap"><option value="inferno">Inferno</option><option value="gray_r">White → black (RI)</option><option value="gray">Black → white</option><option value="magenta">Black → magenta</option><option value="yellow">Black → yellow</option><option value="blue">Black → blue</option></select></label><label>Playback FPS · leave blank for automatic<input id="time-fps" type="number" min="0" max="20" step="any" placeholder="Auto (4)"></label></div><label class="check"><input id="time-skip" type="checkbox">Skip QC-flagged patterns</label><button id="build-time" class="secondary">Build timelapse for selected video band</button><p class="hint">All included patterns share one colorbar for the selected wavenumber and stage. At 0–100, limits are the minimum and maximum across these frames. Change the range, stride, QC exclusion or percentiles and rebuild to apply.</p><div id="time-player" hidden><p id="time-settings"></p><p id="time-extrema"></p><div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap"><img id="time-image" alt="QCL timelapse"><div><div id="time-colorbar" class="bar" style="height:200px"><div class="strip"></div><div id="time-ticks" class="ticks"></div></div></div></div><p id="time-label"></p><button id="time-play" class="secondary">Play / pause</button><button id="export-video" class="secondary">Export current video · MP4</button><input id="time-slider" type="range" min="0" value="0"></div></div>
+<div class="card"><h3>Timelapse for selected patterns</h3><div class="fields"><label>Video wavenumber · cm⁻¹<select id="time-band"></select></label><label>Image stage<select id="time-kind"><option value="raw">Raw signal</option><option value="reflectance">Reflectance before processing</option><option value="fourier">Reflectance after Fourier</option><option value="rolling">Reflectance after flat-field</option><option value="absorbance">Absorbance before baseline</option><option value="baseline" selected>Absorbance after baseline</option></select></label><label>Start index<input id="time-start" type="number" value="0"></label><label>End index<input id="time-end" type="number" value="0"></label><label>Pattern stride · use every Nth pattern<input id="time-stride" type="number" min="1" step="1" value="1"></label><label>Video contrast · lower percentile<input id="time-low" type="number" min="0" max="99" value="0" step="0.1"></label><label>Video contrast · upper percentile<input id="time-high" type="number" min="1" max="100" value="100" step="0.1"></label><label>Color map<select id="time-cmap"><option value="inferno">Inferno</option><option value="gray_r">White → black (RI)</option><option value="gray">Black → white</option><option value="magenta">Black → magenta</option><option value="yellow">Black → yellow</option><option value="blue">Black → blue</option></select></label><label>Playback FPS · leave blank for automatic<input id="time-fps" type="number" min="0" max="20" step="any" placeholder="Auto (4)"></label></div><label class="check"><input id="time-skip" type="checkbox">Skip QC-flagged patterns</label><div id="time-flip-controls" class="toolbar" style="margin:8px 0" role="group" aria-label="Timelapse orientation"></div>
+<button id="build-time" class="secondary">Build timelapse for selected video band</button><p class="hint">All included patterns share one colorbar for the selected wavenumber and stage. At 0–100, limits are the minimum and maximum across these frames. Change the range, stride, QC exclusion or percentiles and rebuild to apply.</p><div id="time-player" hidden><p id="time-settings"></p><p id="time-extrema"></p><div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap"><img id="time-image" alt="QCL timelapse"><div><div id="time-colorbar" class="bar" style="height:200px"><div class="strip"></div><div id="time-ticks" class="ticks"></div></div></div></div><p id="time-label"></p><button id="time-play" class="secondary">Play / pause</button><button id="export-video" class="secondary">Export current video · MP4</button><input id="time-slider" type="range" min="0" value="0"></div></div>
 <button class="primary" data-go="10">Continue to Export results →</button></section>
 <section data-step="10" hidden><div class="intro"><span>10 · EXPORT RESULTS</span><h2>Export results</h2><p>Download the processed results for this dataset. Creating a timelapse is optional.</p></div>
 <div id="reproduction-report" class="card" hidden><h3>Reproduction verification</h3><p id="reproduction-summary"></p><p id="reproduction-environment" class="hint"></p><button id="download-reproduction-report" class="secondary">Download verification report</button><details><summary>Numerical checks</summary><div id="reproduction-checks" class="table-wrap"></div></details></div><div class="card export"><div><h3>Export reproducible project</h3><p>Choose the content to export. Reproduction settings are always included; raw images and result CSVs are optional. Import this ZIP in Section 1 to reproduce Sections 2–8.</p><div id="project-export-options"></div><label>ZIP file name<input id="export-zip-name" type="text" value="qcl-processing" maxlength="160" placeholder="qcl-processing" spellcheck="false"></label><p class="hint">The .zip extension is added automatically.</p></div><a id="download" href="/api/export" class="primary">Download project ZIP ↓</a></div></section>
 <footer>QCL Processing · Local session · All heatmaps use inferno</footer>
-</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/gold.js"></script><script src="/ftir.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>
+</main><script src="/image_tools.js"></script><script src="/pixel_axes.js"></script><script src="/uploads.js"></script><script src="/line_profile.js"></script><script src="/project_options.js"></script><script src="/app.js"></script><script src="/spatial.js"></script><script src="/adaptive.js"></script><script src="/gold.js"></script><script src="/ftir.js"></script><script src="/incubator.js"></script><script>document.querySelector("#multi-folder-mode").onchange=e=>document.querySelector("#open-multi-folder").hidden=!e.target.checked;</script><script src="/lifecycle.js"></script></body></html>

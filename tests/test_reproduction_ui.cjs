@@ -6,7 +6,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../ui/static_p
 function setup(){
   const nodes=new Map(),checks=new Set(['fourier-enabled','rolling-enabled','drift-enabled','r0-restrict','cnr-reuse-r0']);
   const $=s=>{if(!nodes.has(s))nodes.set(s,{type:checks.has(s.slice(1))?'checkbox':'text',value:'',replaceChildren(){},append(){}});return nodes.get(s)};
-  const c={$, goldUI:{reset:d=>c.gold=d.gold_config}, $$:()=>[],state:{},r0ReferenceBands:{old:1},driftReference:null,driftROIs:null,reproductionReport:null,zeroColorbars:new Set(['old']),
+  const c={$, spatial:{restore:p=>c.params=p}, goldUI:{reset:d=>c.gold=d.gold_config}, $$:()=>[],state:{},r0ReferenceBands:{old:1},driftReference:null,driftROIs:null,reproductionReport:null,zeroColorbars:new Set(['old']),
     resetROISpectrum(){},clearLineProfile(){},clearBaselineInspection(){},renderMapping(){c.state.cnrDirty=true},checkbox(){},el(){},
     updatePreview(){},filterMode(){},normalizationControls(){},updateSignalLabels(){},table(){},notify(){},
     unlock:n=>c.state.maxStep=n,go:n=>c.state.step=n};
@@ -21,7 +21,7 @@ function restored(){return {discovery:{wavenumbers:[1601,1658,1702],files:3},map
   path:'/temporary/inputs',report:{status:'exact',summary:{exact:50,within_tolerance:0,mismatch:0},rtol:1e-10,atol:1e-12,environment_differences:[],checks:[]}};}
 test('import restores numerical controls, CNR source and report without carrying old browser settings',()=>{
   const c=setup(),d=restored();c.restoreReproducedState(d);
-  assert.equal(c.gold,d.gold_config);
+  assert.equal(c.gold,d.gold_config);assert.equal(c.params,d.parameters);
   assert.equal(c.state.step,10);assert.equal(c.state.maxStep,10);assert.equal(c.state.cnrDirty,false);
   assert.equal(c.$('#fourier-enabled').checked,false);assert.equal(c.$('#rolling-enabled').checked,true);
   assert.equal(c.$('#cnr-reuse-r0').checked,true);assert.equal(c.$('#cnr-background').disabled,true);

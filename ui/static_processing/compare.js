@@ -108,7 +108,7 @@ $('#add-folder').onclick=async()=>{
   }catch(e){$('#multi-status').textContent=e.message;}finally{importing=false;tabs();}
 };
 const sharing={spectral:false,normalization:true,processing:false,analyte:true};
-const groupFields={spectral:[],normalization:['has-gold','reference-pixels','qc-z','qc-deviation','gold-method','gold-position','gold-statistic','gold-selection','gold-weighting','gold-trim','gold-z','gold-low','gold-high','gold-tracking','gold-max','gold-margin'],processing:['fourier-enabled','filter-mode','notches','notch-sigma-x','notch-sigma-y','notch-strength','protect-radius','fourier-pad','cutoff-x','cutoff-y','rolling-enabled','rb-radius','rb-height','rb-polarity','rb-sigma','rb-pad'],analyte:['r0-method','r0-count']};
+const groupFields={spectral:[],normalization:['has-gold','qc-z','qc-deviation','gold-position','gold-statistic','gold-weighting','gold-z','gold-max','gold-margin'],processing:['spatial-config'],analyte:['r0-method','r0-count','r0-statistic','r0-polarity','r0-minimum','r0-exclude','r0-closing','r0-margin','r0-model','r0-device','r0-diameter','r0-min-size','r0-flow','r0-prob']};
 const firstCommitted={};
 function groupSettings(settings,group){
   return group==='spectral'?{mapping:settings.mapping,...(settings.baseline_enabled?{baseline_enabled:settings.baseline_enabled}:{}),fields:{}}:{fields:Object.fromEntries(groupFields[group].filter(id=>id in settings.fields).map(id=>[id,settings.fields[id]]))};
@@ -177,9 +177,12 @@ function comparisonBands(kind,perFolder,sharedBand){
   }));
 }
 function stable(value){if(Array.isArray(value))return value.map(stable);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(k=>[k,stable(value[k])]));return value;}
-function signature(d){return JSON.stringify(stable({mapping:sharing.spectral?d.mapping:null,baseline_enabled:sharing.spectral?Object.fromEntries(Object.keys(d.mapping).map(c=>[c,d.baseline_enabled?.[c]!==false])):null,parameters:sharing.processing?d.parameters:null,normalization:sharing.normalization?{has_gold:d.has_gold,...(d.has_gold?{n_pixels:d.n_pixels,qc:d.qc_settings,gold:d.gold_config}:{})}:null,r0:sharing.analyte?{method:d.r0_selection.method,count:d.r0_selection.count}:null}));}
+function signature(d){return JSON.stringify(stable({mapping:sharing.spectral?d.mapping:null,baseline_enabled:sharing.spectral?Object.fromEntries(Object.keys(d.mapping).map(c=>[c,d.baseline_enabled?.[c]!==false])):null,parameters:sharing.processing?d.parameters:null,normalization:sharing.normalization?{has_gold:d.has_gold,...(d.has_gold?{n_pixels:d.n_pixels,qc:d.qc_settings,gold:d.gold_config}:{})}:null,r0:sharing.analyte?{method:d.r0_selection.method,count:d.r0_selection.count,statistic:d.r0_selection.statistic||'mean',polarity:d.r0_selection.polarity,minimum_pixels:d.r0_selection.minimum_pixels,
+  model:d.r0_selection.model,device:d.r0_selection.device,diameter:d.r0_selection.diameter,
+  flow_threshold:d.r0_selection.flow_threshold,cellprob_threshold:d.r0_selection.cellprob_threshold,min_size:d.r0_selection.min_size,
+  exclude_interiors:d.r0_selection.exclude_interiors,closing_radius:d.r0_selection.closing_radius,boundary_margin:d.r0_selection.boundary_margin}:null}));}
 function sharingConflicts(records){
-  const groups=[['spectral',2,'Center and reference wavenumbers',['mapping','baseline_enabled']],['normalization',3,'Normalization parameters',['normalization']],['processing',5,'Fourier and rolling-ball parameters',['parameters']],['analyte',6,'Analyte-free selection',['r0']]];
+  const groups=[['spectral',2,'Center and reference wavenumbers',['mapping','baseline_enabled']],['normalization',3,'Normalization parameters',['normalization']],['processing',5,'Fourier and flat-field parameters',['parameters']],['analyte',6,'Analyte-free selection',['r0']]];
   // Read the same normalized values as the comparison gate, so diagnostics cannot disagree with it.
   const values=records.map(d=>JSON.parse(signature(d)));
   function flatten(value,path,result){

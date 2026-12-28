@@ -369,3 +369,139 @@ def test_unnumbered_v2_projects_still_reproduce(acquisition, lightweight):
     restored, report = reproduce(output.getvalue())
     assert report['status'] in {'exact', 'within_tolerance'}
     restored._reproduction_inputs.cleanup()
+
+
+def test_independent_spatial_groups_and_cancelled_rerun(acquisition, monkeypatch):
+    s = configured(acquisition)
+    s.crop({"roi": {"x_min": 2, "x_max": 18, "y_min": 1, "y_max": 15}})
+    notch = dict(fy=0.2, fx=0.1, strength=0.8, sigma_x=0.01, sigma_y=0.02)
+    settings = {
+        "fourier": {"enabled": False},
+        "rolling": {"method": "polynomial", "order": 1},
+        "assignments": {
+            "fourier": {
+                "mode": "grouped",
+                "groups": [
+                    {"name": "refs", "bands": [1601, 1702], "settings": {}},
+                    {
+                        "name": "center",
+                        "bands": [1658],
+                        "settings": {"enabled": True, "notches": [notch]},
+                    },
+                ],
+            },
+            "rolling": {
+                "mode": "individual",
+                "groups": [
+                    {
+                        "name": str(w),
+                        "bands": [w],
+                        "settings": {"order": 2 if w == 1601 else 1},
+                    }
+                    for w in s.bands
+                ],
+            },
+        },
+    }
+    key = ("pattern0", 1658)
+    payload = dict(settings, pattern=key[0], wavenumber=key[1])
+    preview = s.preview(payload)
+    assert s.stage == "cropped"
+    s.process(settings)
+    assert preview["metrics"]["spatial"]["corrected"]["mean"] == pytest.approx(
+        s.flat[key].corrected.mean()
+    )
+    assert preview["metrics"]["peaks"]
+    for pattern in s.patterns:
+        assert np.all(s.ff[pattern, 1601].mask == 1)
+        assert np.min(s.ff[pattern, 1658].mask) < 1
+    original = s.ff
+    inspected = s.spatial_job(
+        dict(payload, inspection={"source": "mean", "start": 0, "end": 1, "step": 1}),
+        inspection=True,
+    )
+    assert inspected["frames"] == 2
+    s.spatial_job(dict(payload, validation={"widths": [2], "positions": 1}))
+    with monkeypatch.context() as mp:
+        process = s.process_image
+
+        def cancel(a, parameters):
+            s.cancel_event.set()
+            return process(a, parameters)
+
+        mp.setattr(s, "process_image", cancel)
+        with pytest.raises(InterruptedError):
+            s.process(settings)
+    assert s.ff is original and s.processing_progress()["status"] == "cancelled"
+    s.calculate(
+        {"method": "roi", "roi": {"x_min": 0, "x_max": 3, "y_min": 0, "y_max": 3}}
+    )
+    s.correct_baseline({})
+    package = s.export()
+    with validated_archive(package) as z:
+        assert "flat_field_diagnostics.csv" in z.namelist()
+        assert "pattern0/1658cm-1/[4]_fit_weights.csv" in z.namelist()
+    replay, report = reproduce(package)
+    assert report["summary"]["mismatch"] == 0
+    assert replay.parameters["assignments"] == settings["assignments"]
+    np.testing.assert_array_equal(replay.flat[key].corrected, s.flat[key].corrected)
+    replay._reproduction_inputs.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["adaptive_butterworth", "adaptive"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_adaptive_filter_round_trip(acquisition, mode, legacy):
+    s = configured(acquisition)
+    s.crop({"roi": {"x_min": 2, "x_max": 18, "y_min": 1, "y_max": 15}})
+    settings = {
+        "fourier": {"mode": mode, "enabled": True, "butterworth_cutoff": 0.29},
+        "rolling": {"enabled": False},
+    }
+    if legacy:
+        settings["fourier"]["butterworth_order"] = 2
+    preview = s.preview(dict(settings, pattern="pattern0", wavenumber=1658))
+    mask = next(d for d in preview["diagnostics"] if d.get("role") == "transmission")
+    assert (mask["width"], mask["height"]) == (48, 46)
+    s.process(settings)
+    s.calculate({"roi": {"x_min": 0, "x_max": 3, "y_min": 0, "y_max": 3}})
+    s.correct_baseline({})
+    package = s.export()
+    with validated_archive(package) as archive:
+        recipe = json.loads(archive.read("recipe.json"))
+    saved = recipe["processing"]["fourier"]
+    assert saved["butterworth_order"] == (2 if legacy else 4)
+    if legacy:
+        del saved["butterworth_order"]
+        package = rewrite(package, {"recipe.json": json.dumps(recipe).encode()}, rehash=True)
+    replay, report = reproduce(package)
+    assert report["summary"]["mismatch"] == 0
+    assert replay.parameters["fourier"]["butterworth_order"] == (2 if legacy else 4)
+    assert replay.parameters["fourier"]["mode"] == mode
+    assert replay.parameters["fourier"]["butterworth_cutoff"] == 0.29
+    for key in s.ff:
+        np.testing.assert_array_equal(replay.ff[key].mask, s.ff[key].mask)
+        np.testing.assert_array_equal(replay.ff[key].filtered, s.ff[key].filtered)
+    replay._reproduction_inputs.cleanup()
+
+
+def test_general_peak_edits_round_trip(acquisition):
+    s = configured(acquisition)
+    s.crop({"roi": {"x_min": 2, "x_max": 18, "y_min": 1, "y_max": 15}})
+    edits = {"1658": [{"fx": 0.25, "fy": 0, "active": True}]}
+    s.process({
+        "fourier": {"mode": "adaptive_butterworth", "profile": "general", "enabled": True},
+        "rolling": {"enabled": False},
+        "peak_edits": edits,
+        "recommendation": {"scope": "current", "preference": "detail"},
+    })
+    s.calculate({"roi": {"x_min": 0, "x_max": 3, "y_min": 0, "y_max": 3}})
+    s.correct_baseline({})
+    replay, report = reproduce(s.export())
+    try:
+        assert report["summary"]["mismatch"] == 0
+        assert replay.parameters["peak_edits"] == edits
+        assert replay.parameters["recommendation"]["preference"] == "detail"
+        for key in s.ff:
+            np.testing.assert_array_equal(replay.ff[key].mask, s.ff[key].mask)
+    finally:
+        replay._reproduction_inputs.cleanup()

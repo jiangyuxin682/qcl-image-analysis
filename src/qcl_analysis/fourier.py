@@ -1,4 +1,4 @@
-"""Filter image spatial frequencies with Gaussian notches or a 2D low-pass.
+"""Filter image spatial frequencies with adaptive suppression, notches or low-pass filters.
 
 The image is transformed with a 2D FFT, multiplied by a real, conjugate-
 symmetric rejection mask, and inverse transformed. Frequencies are always
@@ -12,6 +12,7 @@ from numbers import Integral
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.ndimage import gaussian_filter
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class FourierFilterResult:
     spectrum_after: NDArray[np.complex128]
     fy: NDArray[np.float64]
     fx: NDArray[np.float64]
+    adaptive_mask: NDArray[np.float64] | None = None
 
 
 def _image_array(image: ArrayLike) -> NDArray[np.float64]:
@@ -305,3 +307,177 @@ def apply_fourier_combined_filter(image, centers=(), *, sigma=0.01,
         filtered = filtered + array.mean() - filtered.mean()
     return FourierFilterResult(filtered, array-filtered, mask,
                                notch.spectrum_before, masked, notch.fy, notch.fx)
+
+
+def apply_notch_bank(image, options):
+    """One FFT and inverse. Take the strongest rejection at overlapping notches."""
+    a = _image_array(image)
+    pad = options.get("pad_pixels", 0)
+    if not isinstance(pad, Integral) or pad < 0:
+        raise ValueError("Fourier padding must be a nonnegative integer.")
+    padded = np.pad(a, pad, mode="reflect") if pad else a
+    spectrum, fy, fx = fourier_spectrum(padded)
+    mask = np.ones_like(padded)
+    for row in options["notches"]:
+        if row.get("enabled", True):
+            component = gaussian_notch_mask(
+                padded.shape,
+                [(row["fy"], row["fx"])],
+                sigma_x=row["sigma_x"],
+                sigma_y=row["sigma_y"],
+                strength=row["strength"],
+                protect_radius=options.get("protect_radius", 0.02),
+            )
+            np.minimum(mask, component, out=mask)
+    if options.get("mode") == "combined":
+        mask *= gaussian_lowpass_mask(
+            padded.shape,
+            cutoff_x=options.get("cutoff_x", 0.15),
+            cutoff_y=options.get("cutoff_y", 0.15),
+        )
+    masked = mask * spectrum
+    filtered = np.fft.ifft2(np.fft.ifftshift(masked)).real
+    if pad:
+        filtered = filtered[pad:-pad, pad:-pad]
+    if options.get("preserve_mean", True):
+        filtered += a.mean() - filtered.mean()
+    return FourierFilterResult(filtered, a - filtered, mask, spectrum, masked, fy, fx)
+
+
+# Biresonant profile fitted on pattern0, with frequencies in cycles per pixel.
+# The search regions are fixed. Each image supplies its own transmission values.
+ADAPTIVE_MODES = ("adaptive_butterworth", "adaptive")
+GRID_FREQUENCIES = (0.116, 0.253, 0.369)
+BUTTERWORTH_CUTOFF = 0.35
+BUTTERWORTH_ORDER = 4
+ADAPTIVE_PAD = 16
+
+
+def _grid_windows(fy, fx):
+    y, x = np.abs(fy[:, None]), np.abs(fx[None, :])
+
+    def near(axis, center):
+        return np.abs(axis - center) <= 0.028
+
+    gx, gy = [
+        np.logical_or.reduce([near(axis, f) for f in GRID_FREQUENCIES])
+        for axis in (x, y)
+    ]
+    low, _, high = GRID_FREQUENCIES
+    return (
+        (gx & near(y, 0))
+        | (gy & near(x, 0))
+        | ((gx | near(x, 0)) & near(y, 0.5))
+        | (near(x, high) & near(y, low))
+        | (near(y, high) & near(x, low))
+    )
+
+
+def _peak_windows(fy, fx, peaks):
+    """Local ellipses in physical frequency coordinates on the padded FFT."""
+    selected = np.zeros((len(fy), len(fx)), dtype=bool)
+    for p in peaks:
+        if not p["active"]:
+            continue
+        for sign in (-1, 1):
+            dy = ((fy - sign * p["fy"] + .5) % 1 - .5) / p["ry"]
+            dx = ((fx - sign * p["fx"] + .5) % 1 - .5) / p["rx"]
+            i, j = np.flatnonzero(abs(dy) <= 1), np.flatnonzero(abs(dx) <= 1)
+            selected[np.ix_(i,j)] |= dy[i,None]**2 + dx[j]**2 <= 1
+    return selected
+
+
+def _adaptive_gain(spectrum, fy, fx, peaks=None, protection=0):
+    """Limit outlying amplitudes against a wrapped 5–8 bin annulus."""
+    amp = np.abs(spectrum)
+    h, w = amp.shape
+    gain = np.ones_like(amp)
+    target = _grid_windows(fy, fx) if peaks is None else _peak_windows(fy, fx, peaks)
+    if protection:
+        protected = np.hypot(fy[:,None],fx[None,:]) <= protection
+        target[protected] = False
+    y, x = np.nonzero(target)
+    dy, dx = np.mgrid[-8:9, -8:9]
+    r2 = dx**2 + dy**2
+    ring = (r2 >= 25) & (r2 <= 64)
+    dy, dx = dy[ring], dx[ring]
+    # Bound temporary storage independently of the size of the user's crop.
+    for start in range(0, len(y), 2048):
+        i, j = y[start : start + 2048], x[start : start + 2048]
+        samples = amp[(i[:, None] + dy) % h, (j[:, None] + dx) % w]
+        median = np.median(samples, axis=1)
+        mad = np.median(np.abs(samples - median[:, None]), axis=1)
+        cap = median + 3 * 1.4826 * mad
+        gain[i, j] = np.minimum(1, cap / np.maximum(amp[i, j], 1e-20))
+    gain = np.minimum(gain, gaussian_filter(gain, 0.75, mode="wrap"))
+    # Pair conjugates explicitly, including self-paired Nyquist bins.
+    iy = (2 * (h // 2) - np.arange(h)) % h
+    ix = (2 * (w // 2) - np.arange(w)) % w
+    gain = (gain + gain[np.ix_(iy, ix)]) / 2
+    # An adjacent active window may overlap a manually disabled peak.
+    # Preserve its nearest padded bin and the conjugate in the APS mask.
+    for p in peaks or ():
+        if p.get("edited") and not p["active"]:
+            i = (round(p["fy"] * h) + h // 2) % h
+            j = (round(p["fx"] * w) + w // 2) % w
+            gain[i, j] = gain[iy[i], ix[j]] = 1
+    if protection:
+        gain[protected] = 1
+    gain[h // 2, w // 2] = 1
+    return gain
+
+
+def apply_adaptive_filter(
+    image: ArrayLike,
+    *,
+    cutoff: float | None = BUTTERWORTH_CUTOFF,
+    peaks=None,
+    protection: float = 0,
+    strength: float = 1,
+    order: int = BUTTERWORTH_ORDER,
+    context=None,
+    pad_pixels: int = ADAPTIVE_PAD,
+    preserve_mean: bool = True,
+) -> FourierFilterResult:
+    """Adaptive suppression with an optional Butterworth low-pass.
+
+    Cutoff is the radial half-amplitude frequency in cycles/pixel (method C).
+    None skips the low-pass stage (method D). Both use one padded transform.
+    peaks=None selects the historical biresonant windows. An empty list
+    means no selected peaks, so the adaptive step is the identity.
+    """
+    a = _image_array(image)
+    if (
+        isinstance(pad_pixels, bool)
+        or not isinstance(pad_pixels, Integral)
+        or pad_pixels < 0
+    ):
+        raise ValueError("Fourier padding must be a nonnegative integer.")
+    if cutoff is not None and not 0.001 <= cutoff <= 0.5:
+        raise ValueError("Butterworth cutoff must be between 0.001 and 0.5 cycles/pixel.")
+    if context is not None and pad_pixels:
+        margins, neighbors = context
+        padded = margins.pad(a, neighbors, pad_pixels)
+    else:
+        padded = np.pad(a, pad_pixels, mode="reflect") if pad_pixels else a
+    spectrum, fy, fx = fourier_spectrum(padded)
+    if not 0 <= strength <= 1 or not 0 <= protection < 0.5:
+        raise ValueError("Check APS strength and low-frequency protection.")
+    if not isinstance(order, Integral) or isinstance(order,bool) or not 1 <= order <= 8:
+        raise ValueError("Butterworth order must be an integer from 1 to 8.")
+    mask = _adaptive_gain(spectrum, fy, fx, peaks, protection)
+    if strength != 1:
+        mask = 1 - strength * (1 - mask)
+    adaptive = mask
+    if cutoff is not None:
+        radius = np.hypot(fy[:, None], fx[None, :])
+        mask = mask / (1 + (radius / cutoff) ** (2*order))
+    masked = spectrum * mask
+    filtered = np.fft.ifft2(np.fft.ifftshift(masked)).real
+    if pad_pixels:
+        filtered = filtered[pad_pixels:-pad_pixels, pad_pixels:-pad_pixels]
+    if preserve_mean:
+        filtered += a.mean() - filtered.mean()
+    if peaks is not None and cutoff is None and np.all(mask == 1):
+        filtered = a.copy()
+    return FourierFilterResult(filtered, a - filtered, mask, spectrum, masked, fy, fx, adaptive)

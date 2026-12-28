@@ -14,7 +14,7 @@ window.QCLPixelAxes = (() => {
     const box=image.getBoundingClientRect(),frame=host.getBoundingClientRect();
     if(!width||!height||!box.width||!box.height)return;
     const x=box.left-frame.left,y=box.top-frame.top;
-    const flip=image.closest('#six-stages, #comparison-grid')?window.QCLImages?.orientation||{}:{};
+    const flip=entry.orientation||(image.closest('#six-stages, #comparison-grid')?window.QCLImages?.orientation||{}:{});
     svg.setAttribute('viewBox',`0 0 ${frame.width} ${frame.height}`);svg.replaceChildren();
     const node=(tag,attrs,text)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;svg.append(n);};
     const line=(x1,y1,x2,y2)=>node('line',{x1,y1,x2,y2,stroke:'#687a72','stroke-width':1});

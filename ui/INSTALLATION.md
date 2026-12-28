@@ -172,6 +172,41 @@ The final command should report **No broken requirements found.** There is no ne
 
 The install command uses [pyproject.toml](../pyproject.toml) to install NumPy, SciPy, pandas, Matplotlib, PyYAML, scikit-image, and Pillow. Do not install these individually. Conda, Node.js, and Jupyter are not needed for normal use. Development/notebook extras are described in the [README](../README.md).
 
+### Cellpose setup
+
+The default Section 6 method uses **Cellpose-SAM + robust selection**. For
+that method, install the model dependencies once in a second environment
+beside `.venv`. The processing server starts its own local worker. Keep using
+the main `.venv` to launch the Processing Workbench in step 6.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv-tracking
+.\.venv-tracking\Scripts\python.exe -m pip install -e ".[tracking]"
+.\.venv-tracking\Scripts\python.exe -m pip check
+```
+
+**macOS**
+
+```bash
+python3.12 -m venv .venv-tracking
+.venv-tracking/bin/python -m pip install -e ".[tracking]"
+.venv-tracking/bin/python -m pip check
+```
+
+The first preview may download model weights. Allow space for the model
+and time for it to load. Images are processed locally. If you already have
+a compatible environment, set `QCL_CELLPOSE_PYTHON` to its Python executable
+before launch. Otherwise the source app looks for `.venv-tracking` and then
+tries the current Python interpreter.
+
+You can skip this installation and choose **Robust automatic** or a manual
+reference in Section 6. Reproducing saved reference coordinates works without
+the model. Applying Cellpose settings to a new dataset requires inference.
+The [standalone segmentation guide](README_SEGMENTATION.md) explains how to
+use the same environment later to create separate cell labels.
+
 ## 6. Launch and use the workbench
 
 Windows:
@@ -252,7 +287,10 @@ git pull --ff-only
 .venv/bin/python ui/app_processing.py
 ```
 
-A new clone or environment is normally unnecessary. If the Python requirement changes, follow the updated guide. Moving/renaming the project or switching computers may require recreating `.venv`. Software updates do not recalculate archived results automatically; import the project to reproduce and inspect the verification report.
+For Cellpose, also rerun the `pip install -e ".[tracking]"` and `pip check`
+commands in [Cellpose setup](#cellpose-setup) using the tracking interpreter.
+Restart both running servers after exporting work. Refresh the browser to
+load updated controls. A new clone or environment is normally unnecessary. If the Python requirement changes, follow the updated guide. Moving/renaming the project or switching computers may require recreating `.venv`. Software updates do not recalculate archived results automatically; import the project to reproduce and inspect the verification report.
 
 ## 10. Troubleshooting
 
@@ -269,6 +307,9 @@ A new clone or environment is normally unnecessary. If the Python requirement ch
 | Browser cannot connect | Check the terminal for startup errors and use the address printed by the server |
 | `Address already in use` / `WinError 10048` | Use the existing instance, or stop it after exporting. To use another port, append `--port 8776` to the launch command and visit `http://127.0.0.1:8776` |
 | Folder chooser seems absent | Check behind other windows; alternatively select all required bands through CSV input |
+| Cellpose import or model load fails | Verify the tracking interpreter and model download, then restart. Use **Robust automatic** or a manual ROI if needed. |
+| Slow Section 6 preview | Wait for model loading and the first image. The remaining-time estimate uses completed uncached predictions. Try **CPU** if the accelerator fails. |
+| No detections or too few reference pixels | Inspect the indicated band and pattern, verify polarity and crop, or select a clearer band or a manual reference. |
 | Slow processing / insufficient memory | Start with fewer patterns and required bands; large images and rolling-ball increase memory and computation |
 | Download not found | Check the browser's download history and Downloads folder |
 

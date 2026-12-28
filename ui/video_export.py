@@ -30,7 +30,9 @@ def find_ffmpeg():
     return executable
 
 
-def encode_video(video, fps, labels):
+def encode_video(video, fps, labels, *, flip_horizontal=False, flip_vertical=False):
+    if not isinstance(flip_horizontal, bool) or not isinstance(flip_vertical, bool):
+        raise ValueError("Video flip settings must be boolean.")
     if not np.isfinite(fps) or not 0 < fps <= 20:
         raise ValueError("Playback FPS must be above 0 and at most 20.")
     if len(labels) != len(video['frames']) or any(not isinstance(x, str) or len(x)>1000 for x in labels):
@@ -80,6 +82,10 @@ def encode_video(video, fps, labels):
             for line_index, line in enumerate(lines):
                 draw.text((24,46+28*line_index),line,font=font,fill='#213a35')
             image = Image.open(io.BytesIO(base64.b64decode(frame['png']))).convert('RGB')
+            if flip_horizontal:
+                image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            if flip_vertical:
+                image = image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             canvas.paste(image.resize((iw,ih),Image.Resampling.NEAREST),(80,65+extra_height))
             canvas.paste(bar,(iw+101,65+extra_height))
             for fraction, value in [(0,frame['vmax']),(.5,(frame['vmin']+frame['vmax'])/2),(1,frame['vmin'])]:
@@ -89,11 +95,13 @@ def encode_video(video, fps, labels):
             draw.line((x, y, x, y+ih, x+iw, y+ih), fill='#687a72', width=1)
             columns, rows = frame['width'], frame['height']
             for value in sorted(set(round(i*(columns-1)/4) for i in range(5))):
-                px = x+(value+.5)/columns*iw
+                column = columns - 1 - value if flip_horizontal else value
+                px = x+(column+.5)/columns*iw
                 draw.line((px, y+ih, px, y+ih+5), fill='#687a72')
                 draw.text((px, y+ih+8), str(value), font=font, fill='#435b50', anchor='mt')
             for value in sorted(set(round(i*(rows-1)/4) for i in range(5))):
-                py = y+(value+.5)/rows*ih
+                row = rows - 1 - value if flip_vertical else value
+                py = y+(row+.5)/rows*ih
                 draw.line((x-5, py, x, py), fill='#687a72')
                 draw.text((x-9, py), str(value), font=font, fill='#435b50', anchor='rm')
             draw.text((x+iw/2, y+ih+38), 'X (pixel)', font=font, fill='#435b50', anchor='mt')

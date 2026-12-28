@@ -15,14 +15,15 @@ function workspace(){
   vm.runInContext(source.slice(source.indexOf('function stable('),source.indexOf('async function loadComparison(')),context);
   return {datasets,context,send:(id,data)=>listener({origin:'local',source:datasets.find(d=>d.id===id).frame.contentWindow,data:{dataset:id,...data}})};
 }
-function settings(radius=30){return {mapping:{1658:[1601,1702]},fields:{'has-gold':'yes','reference-pixels':'100','rb-radius':String(radius),'r0-method':'brightest','r0-count':'5'}};}
+const spatialValue=radius=>JSON.stringify({fourier:{enabled:false},rolling:{radius}});
+function settings(radius=30){return {mapping:{1658:[1601,1702]},fields:{'has-gold':'yes','qc-deviation':'10','spatial-config':spatialValue(radius),'r0-method':'brightest','r0-count':'5'}};}
 test('spectral and processing sharing default off; new folders inherit only other shared settings',()=>{
   const w=workspace();w.send('a',{type:'shared',settings:settings()});
   w.send('b',{type:'ready'});
   const messages=w.datasets[1].messages;
   const policy=messages.find(m=>m.type==='sharing-policy');
   assert.equal(policy.multiple,true);assert.deepEqual(Object.values(policy.sharing),[false,true,false,true]);
-  assert.deepEqual(messages.filter(m=>m.type==='shared').at(-1).settings,{fields:Object.fromEntries(Object.entries(settings().fields).filter(([key])=>key!=='rb-radius'))});
+  assert.deepEqual(messages.filter(m=>m.type==='shared').at(-1).settings,{fields:Object.fromEntries(Object.entries(settings().fields).filter(([key])=>key!=='spatial-config'))});
 });
 test('disabled group remains independent; re-enabling uses first committed folder, not tab order or last editor',()=>{
   const w=workspace();w.send('a',{type:'shared',settings:settings(30)});
@@ -30,10 +31,10 @@ test('disabled group remains independent; re-enabling uses first committed folde
   w.send('a',{type:'shared-commit',group:'processing',settings:settings(50)});
   w.send('a',{type:'sharing-toggle',group:'processing',enabled:false});
   w.send('b',{type:'shared',settings:settings(90)});
-  assert.equal(w.datasets[0].messages.filter(m=>m.type==='shared').at(-1).settings.fields['rb-radius'],undefined);
+  assert.equal(w.datasets[0].messages.filter(m=>m.type==='shared').at(-1).settings.fields['spatial-config'],undefined);
   w.send('a',{type:'sharing-toggle',group:'processing',enabled:true});
   for(const d of w.datasets){const patch=d.messages.filter(m=>m.type==='shared').at(-1).settings;
-    assert.deepEqual(patch,{fields:{'rb-radius':'40'}});
+    assert.deepEqual(patch,{fields:{'spatial-config':spatialValue(40)}});
   }
 });
 test('comparison enforces only enabled groups',()=>{
@@ -52,19 +53,19 @@ test('turning off spectral sharing never sends a mapping to another folder',()=>
 });
 test('applying a partial shared group preserves independent mapping and fields',()=>{
   const app=fs.readFileSync(require('node:path').join(__dirname,'../ui/static_processing/app.js'),'utf8');
-  const nodes=new Map(Object.entries({'rb-radius':{value:'30'},'r0-method':{value:'darkest'},'r0-count':{value:'12'},'r0-restrict':{checked:true}}));
+  const nodes=new Map(Object.entries({'spatial-config':{value:spatialValue(30)},'r0-method':{value:'darkest'},'r0-count':{value:'12'},'r0-restrict':{checked:true}}));
   const $=s=>{const id=s.slice(1);if(!nodes.has(id))nodes.set(id,{});return nodes.get(id)};
   const invalidated=[];
-  const context={$,state:{discovery:{},mapping:{1750:[1700,1800]},step:5,maxStep:8},applyingShared:false,
-    sharedFieldIds:['rb-radius','r0-method','r0-count'],sharedGroups:{normalization:['has-gold']},
-    sharedSnapshot:()=>({mapping:{1750:[1700,1800]},fields:{'rb-radius':'30','r0-method':'darkest','r0-count':'12'}}),
+  const context={$,spatial:{restore:p=>context.params=p},state:{discovery:{},mapping:{1750:[1700,1800]},step:5,maxStep:8},applyingShared:false,
+    sharedFieldIds:['spatial-config','r0-method','r0-count'],sharedGroups:{normalization:['has-gold']},
+    sharedSnapshot:()=>({mapping:{1750:[1700,1800]},fields:{'spatial-config':spatialValue(30),'r0-method':'darkest','r0-count':'12'}}),
     invalidateFrom:n=>invalidated.push(n),filterMode:()=>{},go:()=>{},notify:()=>{},normalizationControls:()=>{}};
   vm.createContext(context);
   vm.runInContext(app.slice(app.indexOf('function applyShared('),app.indexOf("window.addEventListener('message',event=>")),context);
-  context.applyShared({fields:{'rb-radius':'40'}});
+  context.applyShared({fields:{'spatial-config':spatialValue(40)}});
   assert.deepEqual(context.state.mapping,{1750:[1700,1800]});assert.deepEqual(invalidated,[6]);
   assert.equal($('#r0-method').value,'darkest');assert.equal($('#r0-count').value,'12');
-  assert.equal($('#rb-radius').value,'40');
+  assert.equal($('#spatial-config').value,spatialValue(40));assert.equal(context.params.rolling.radius,40);
 });
 test('imported ZIP keeps committed settings instead of being overwritten by workspace defaults',()=>{
   const w=workspace();w.send('a',{type:'shared',settings:settings(30)});
@@ -72,13 +73,21 @@ test('imported ZIP keeps committed settings instead of being overwritten by work
   w.datasets[1].messages=[];
   w.send('b',{type:'ready',reproduced:true,settings:settings(50)});
   assert.equal(w.datasets[1].messages.some(m=>m.type==='shared'||m.type==='request-shared'),false);
-  assert.equal(w.datasets[1].committed.processing.fields['rb-radius'],'50');
-  assert.equal(w.datasets[0].messages.some(m=>m.type==='shared'&&m.settings.fields['rb-radius']==='50'),false);
+  assert.equal(w.datasets[1].committed.processing.fields['spatial-config'],spatialValue(50));
+  assert.equal(w.datasets[0].messages.some(m=>m.type==='shared'&&m.settings.fields['spatial-config']===spatialValue(50)),false);
 });
 
 test('first imported processed folder becomes the parameter source for unprocessed tabs when sharing is enabled',()=>{
   const w=workspace();w.send('a',{type:'sharing-toggle',group:'processing',enabled:true});w.send('a',{type:'shared',settings:settings(30)});
   w.send('b',{type:'ready',reproduced:true,settings:settings(50)});
-  assert.equal(w.context.shared.fields['rb-radius'],'50');
-  assert.equal(w.datasets[0].messages.some(m=>m.type==='shared'&&m.settings.fields['rb-radius']==='50'),true);
+  assert.equal(w.context.shared.fields['spatial-config'],spatialValue(50));
+  assert.equal(w.datasets[0].messages.some(m=>m.type==='shared'&&m.settings.fields['spatial-config']===spatialValue(50)),true);
+});
+test('comparison checks shared Cellpose parameters while keeping selection bands local',()=>{
+  const w=workspace();
+  const sample=(flow,band)=>({has_gold:false,r0_selection:{
+    method:'cellpose',model:'cpsam_v2',flow_threshold:flow,selection_bands:[band]}});
+  const signature=(flow,band)=>w.context.signature(sample(flow,band));
+  assert.equal(signature(.4,1555),signature(.4,1658));
+  assert.notEqual(signature(.4,1555),signature(.5,1555));
 });

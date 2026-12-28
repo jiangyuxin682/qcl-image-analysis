@@ -8,12 +8,36 @@ function setup(comparison=false){
   const element=tag=>{const node={tag,style:{},children:[],append(...nodes){this.children.push(...nodes)},getContext:()=>ctx,toBlob:fn=>fn({}),click(){this.clicked=true;}};elements.push(node);return node;};
   const section={style:{setProperty:(name,value)=>properties[name]=value}},controls=element('div');
   const document={createElement:element,createTextNode:text=>text,head:element('head'),querySelector:selector=>selector===(comparison?'#comparison':'section[data-step="8"]')?section:selector===(comparison?'#compare-flip-controls':'#cnr-flip-controls')?controls:selector==='#profile-status'?{textContent:'Start (1, 2) → End (10, 2) · 10 samples'}:null};
+  const playerStyle={};
+  if(!comparison){
+    const player={style:{setProperty:(name,value)=>playerStyle[name]=value}};
+    const timeControls=element('div'),query=document.querySelector;
+    document.querySelector=selector=>selector==='#time-player'?player:selector==='#time-flip-controls'?timeControls:query(selector);
+  }
   const window={};const context=vm.createContext({window,document,Image:class{async decode(){}},XMLSerializer:class{serializeToString(){return '<svg/>';}},getComputedStyle:()=>({backgroundImage:'linear-gradient(to top,rgb(0,0,0),rgb(255,255,255))'}),URL:{createObjectURL:()=>'',revokeObjectURL(){}},setTimeout:()=>{}});
   vm.runInContext(fs.readFileSync('ui/static_processing/pixel_axes.js','utf8'),context);
   vm.runInContext(fs.readFileSync('ui/static_processing/image_tools.js','utf8'),context);
-  return {tools:window.QCLImages,elements,properties,draws,texts,scales};
+  return {tools:window.QCLImages,elements,properties,playerStyle,draws,texts,scales};
 }
-test('flip controls apply only to Section 8 and preserve selection coordinates elsewhere',()=>{
+test('timelapse flips are independent of Section 8',()=>{
+  const {tools,elements,properties,playerStyle}=setup();
+  const set=(id,checked)=>{
+    const box=elements.find(e=>e.id===id);
+    box.checked=checked;
+    box.onchange();
+  };
+  assert.deepEqual({...tools.timeOrientation},{horizontal:false,vertical:false});
+  set('time-flip-horizontal',true);
+  set('time-flip-vertical',true);
+  assert.deepEqual(playerStyle,{'--image-flip-x':'-1','--image-flip-y':'-1'});
+  assert.deepEqual(properties,{});
+  assert.deepEqual({...tools.orientation},{horizontal:false,vertical:false});
+  set('time-flip-horizontal',false);
+  set('flip-horizontal',true);
+  assert.equal(playerStyle['--image-flip-x'],'1');
+  assert.deepEqual({...tools.timeOrientation},{horizontal:false,vertical:true});
+});
+test('Section 8 flips preserve selection coordinates elsewhere',()=>{
   const {tools,elements,properties}=setup();
   const image={closest:()=>({}),getBoundingClientRect:()=>({left:10,right:210,top:20,bottom:120})};
   const event={clientX:35,clientY:40};

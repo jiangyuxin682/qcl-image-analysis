@@ -8,6 +8,11 @@ Repository: https://github.com/jiangyuxin682/qcl-image-analysis
 Open ui/INSTALLATION.md in the repository for Windows and macOS commands.
 Open ui/QUICKSTART.md for the processing workflow, exports and reproduction.
 
+For Cellpose-SAM reference selection in Section 6, follow Cellpose setup in
+ui/INSTALLATION.md. The core UI also provides Robust automatic and a shared
+reference rectangle. For independent cell labels from baseline-corrected
+absorbance, see ui/README_SEGMENTATION.md.
+
 For FTIR spectra and Incubator operating data, see Standalone viewers in
 ui/QUICKSTART.md. Download their results separately from project ZIPs.
 

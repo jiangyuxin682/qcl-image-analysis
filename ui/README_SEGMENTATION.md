@@ -5,6 +5,25 @@ Cellpose-SAM, inspect changes across frames and export corrected label images.
 Each frame has its own cell IDs. The same number in two frames can refer to
 different cells. The workbench does not run TrackMate or infer cell lineages.
 
+## Choosing the input for tracking
+
+The [Section 6 reference workflow](README_PROCESSING.md#section-6-reference-selection-and-temporal-checks)
+uses the same model environment to find regions suitable for R₀. It excludes
+cells detected in either selected band. Its saved cyan reference mask marks
+background pixels and cannot serve as instance labels.
+
+For downstream single-cell analysis, enable baseline correction for the desired
+center, complete Section 7, and prepare a grayscale time series from the
+baseline-corrected absorbance arrays. Keep a single wavenumber, consistent
+dimensions, acquisition orientation and chronological pattern order. Include
+the corrected stage CSVs in Section 10 if preparing the stack from a project.
+Use numerical pixel values so that display contrast, colorbars and video flips
+do not enter segmentation. Keep a record of each frame's source pattern.
+
+Segment this stack independently below. Editing labels here leaves the saved
+Section 6 reference and absorbance unchanged. To change R₀, return to the
+Processing Workbench and recalculate the dependent stages.
+
 **Already have masks?** Load the original grayscale stack, then choose
 **Import existing mask TIFF**. Go straight to [Temporal consistency](#03-temporal-consistency).
 Running Cellpose again can replace your imported labels.
@@ -30,7 +49,8 @@ py -3.12 -m venv .venv-tracking
 .\.venv-tracking\Scripts\python.exe ui\app_tracking.py
 ```
 
-On subsequent launches, run just the last command. Open
+For Section 6 alone, the first two commands for your system are enough.
+For subsequent standalone launches, run just the last command. Open
 <http://127.0.0.1:8771/> if the browser does not open. The first model
 run may download weights. Images and masks stay on the local computer.
 
