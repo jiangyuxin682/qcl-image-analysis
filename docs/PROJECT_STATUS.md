@@ -28,3 +28,5 @@ See [next steps](TODO.md), [decisions](DESIGN_DECISIONS.md) and [maintenance ins
 ## Documentation checks on 2026-12-30
 
 Verified the handoff links, scanned project text and extracted text from seven PDFs. The translated HeLa 050 audit retained 185 groups, 318 alerts and 192 embedded images. Category labels matched the filter options and the script passed Node syntax checks. The four updated ZIPs passed integrity checks. Only documentation, report generators and rendered illustrations changed inside them. The research files under `outputs/` are Git-ignored. Keep separate backups when moving workstations.
+
+- **2026-12-30** — Keep Biresonant_filter_study.pdf and QCL_processing_review.pdf locally under `output/pdf/`. Both reports are excluded from the current Git tree. Earlier commits retain their copies.
