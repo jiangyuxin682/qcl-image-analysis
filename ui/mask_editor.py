@@ -24,7 +24,7 @@ def split_at_line(region, stroke):
     return region & (pieces[tuple(nearest)] == 2)
 
 
-def watershed_parts(region, frame, points):
+def watershed_parts(region, frame, points, *, temporal=False):
     from skimage.feature import peak_local_max
     from skimage.segmentation import watershed
 
@@ -41,21 +41,24 @@ def watershed_parts(region, frame, points):
         )
     else:
         peaks = [(y, x) for x, y in points]
-    if len(peaks) not in (2, 3) or len(set(map(tuple, peaks))) != len(peaks):
+    if len(peaks) not in (2, 3, 4) or len(set(map(tuple, peaks))) != len(peaks):
         raise ValueError(
             "Use Two seeds and click two different cell centers inside the mask."
         )
     markers = np.zeros(region.shape, dtype=np.int32)
     for j, (y, x) in enumerate(peaks, 1):
         if not region[y, x]:
-            raise ValueError("Both seeds must be inside the same mask.")
+            raise ValueError("All seeds must be inside the same mask.")
         markers[y, x] = j
     gradient = ndi.gaussian_gradient_magnitude(frame.astype(float), 1)
     scale = np.percentile(gradient[region], 95)
     elevation = -distance / distance.max() + 0.35 * np.clip(
         gradient / (scale or 1), 0, 1
     )
-    return watershed(elevation, markers, mask=region)
+    # A flat, merged footprint can have only one distance maximum. Give
+    # neighboring-frame seeds comparable influence even on that single slope.
+    compactness = 1.5 / np.sqrt(region.sum()) if temporal else 0
+    return watershed(elevation, markers, mask=region, compactness=compactness)
 
 
 def propose(labels, frame, action, coords):
@@ -68,7 +71,16 @@ def propose(labels, frame, action, coords):
     target = values[0]
     out = labels.astype(np.uint32, copy=True)
     new_id = int(out.max()) + 1
-    if action in ("draw", "split"):
+    if action in ("spot", "recover"):
+        if len(pts) > (500 if action == "spot" else labels.size) or any(values):
+            raise ValueError("Candidate overlaps an existing mask or is too large.")
+        if new_id > np.iinfo(np.uint32).max:
+            raise ValueError("No free mask label.")
+        xs, ys = zip(*pts)
+        out[ys, xs] = new_id
+        if action == "recover" and (len(pts) <= 80 or ndi.label(out == new_id)[1] != 1):
+            raise ValueError("Invalid missing cell proposal.")
+    elif action in ("draw", "split"):
         canvas = Image.new("1", (w, h))
         pen = ImageDraw.Draw(canvas)
         if action == "draw":
@@ -90,6 +102,18 @@ def propose(labels, frame, action, coords):
                     "Cross exactly one mask. Zoom in or use Two seeds for touching cells."
                 )
             out[split_at_line(labels == ids[0], stroke)] = new_id
+    elif action in ("paint", "erase"):
+        if not target:
+            raise ValueError("Start the stroke inside a mask.")
+        canvas = Image.new("1", (w, h))
+        ImageDraw.Draw(canvas).line(pts, fill=1, width=3)
+        brush = np.asarray(canvas)
+        if action == "paint":
+            out[brush & (labels == 0)] = target
+        else:
+            out[brush & (labels == target)] = 0
+            if not 1 <= ndi.label(out == target)[1] <= ndi.label(labels == target)[1]:
+                raise ValueError("Use Split or Delete to separate or remove a mask.")
     elif not target:
         raise ValueError("Click inside a mask.")
     elif action == "delete":
@@ -98,10 +122,10 @@ def propose(labels, frame, action, coords):
         if len(values) != 2 or values[1] in (0, target):
             raise ValueError("Click two different masks.")
         out[labels == values[1]] = target
-    elif action == "temporal":
-        if len(pts) not in (2, 3):
-            raise ValueError("Expected two or three temporal seeds.")
-        parts = watershed_parts(labels == target, frame, pts)
+    elif action in ("temporal", "three"):
+        if len(pts) not in (2, 3, 4):
+            raise ValueError("Expected two to four temporal seeds.")
+        parts = watershed_parts(labels == target, frame, pts, temporal=True)
         for j in range(2, len(pts) + 1):
             out[parts == j] = new_id + j - 2
     elif action in ("watershed", "seeds"):

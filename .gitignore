@@ -75,3 +75,7 @@ outputs/
 # User-specific VS Code settings.
 # These may differ between developers and computers.
 .vscode/
+
+# Local reports, experiment archives and scratch files
+/output/
+/tmp/

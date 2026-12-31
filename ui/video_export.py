@@ -14,7 +14,6 @@ import tempfile
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from matplotlib import font_manager
-from ui.colormaps import display_colormap
 
 
 def find_ffmpeg():
@@ -31,6 +30,8 @@ def find_ffmpeg():
 
 
 def encode_video(video, fps, labels, *, flip_horizontal=False, flip_vertical=False):
+    from ui.colormaps import display_colormap
+
     if not isinstance(flip_horizontal, bool) or not isinstance(flip_vertical, bool):
         raise ValueError("Video flip settings must be boolean.")
     if not np.isfinite(fps) or not 0 < fps <= 20:

@@ -1,5 +1,7 @@
 # QCL Image Analysis
 
+[Project status](docs/PROJECT_STATUS.md) · [Next steps](docs/TODO.md) · [Design decisions](docs/DESIGN_DECISIONS.md)
+
 Process QCL microscopy images, compare datasets, and save reproducible processing projects locally. The current **QCL Processing Workbench** (`ui/app_processing.py`) runs in your browser, with computation and files on your own computer.
 
 ## Start here
@@ -28,12 +30,13 @@ Install the [model environment](ui/INSTALLATION.md#cellpose-setup) to use this
 default. The core installation also supports threshold-based **Robust automatic**,
 a shared rectangle and ranked pixels without a model.
 
-**For single-cell tracking**, run a fresh segmentation on a grayscale stack
-of baseline-corrected absorbance maps. Keep one band and crop orientation
-across time. Section 6 saves only the final reference selection and settings.
-Its exclusion mask has no tracking IDs. See the [Segmentation Workbench guide](ui/README_SEGMENTATION.md).
-The standalone app runs on port 8771. You can segment a stack or import existing
-labels, check for local count changes, correct masks and export label TIFFs.
+Open **Cell segmentation** from the Processing Workbench sidebar. Choose
+**Current processing** after cropping, or **Processing ZIP** to read saved
+stage images without replacing your processing session. Choose one stage
+and wavenumber, segment, review small signals and temporal changes, then
+export integer mask TIFFs. Labels are local to each frame. The standalone
+TIFF editor remains available on port 8771. See the
+[segmentation guide](ui/README_SEGMENTATION.md).
 
 ## Installation and updates
 

@@ -121,6 +121,7 @@ from ui.uploads import (
     zip_filename,
 )
 from ui.video_export import encode_video
+from ui.segmentation import Segmentation
 
 
 def display_limits(limits, payload):
@@ -291,6 +292,7 @@ class ProcessingState:
         self.cancel_event = threading.Event()
         self.progress = {"status": "idle", "completed": 0, "total": 0}
         self.last_video = None
+        self.segmentation = Segmentation()
         self._uploaded_inputs = None
         self._reproduction_inputs = None
         self.import_name = None
@@ -2245,7 +2247,7 @@ class ProcessingState:
         old_inputs = [getattr(self, key, None) for key in ("_reproduction_inputs", "_uploaded_inputs")]
         version = self.version + 1
         for key, value in other.__dict__.items():
-            if key not in {"lock", "progress_lock", "progress", "version"}:
+            if key not in {"lock", "progress_lock", "progress", "version", "segmentation"}:
                 setattr(self, key, value)
         self.version = version
         for work in old_inputs:
@@ -2446,6 +2448,8 @@ class ComparisonSession:
                     if work is not None:
                         work.cleanup()
                         setattr(dataset, key, None)
+                if dataset.segmentation.project:
+                    dataset.segmentation.project.close()
                 del self.datasets[dataset_id]
                 del self.names[dataset_id]
             finally:
@@ -2524,6 +2528,11 @@ class Handler(BaseHTTPRequestHandler):
             "/gold.js": ("gold.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+            "/segmentation": ("../static_tracking/index.html", "text/html; charset=utf-8"),
+            "/truth.js": ("../static_tracking/truth.js", "text/javascript; charset=utf-8"),
+            "/truth.css": ("../static_tracking/truth.css", "text/css; charset=utf-8"),
+            "/cell-quality.js": ("../static_tracking/quality.js", "text/javascript; charset=utf-8"),
+            "/segmentation.js": ("../static_tracking/app.js", "text/javascript; charset=utf-8"),
             "/compare": ("compare.html", "text/html; charset=utf-8"),
             "/compare.js": ("compare.js", "text/javascript; charset=utf-8"),
             "/line_profile.js": ("line_profile.js", "text/javascript; charset=utf-8"),
@@ -2586,6 +2595,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", 0))
             url = urlparse(self.path)
+            if url.path.startswith("/api/segmentation/"):
+                if self.headers.get("X-QCL") != "tracking":
+                    return self.json({"error": "Invalid segmentation request."}, 403)
+                session = COMPARISON.get(parse_qs(url.query).get("dataset", ["default"])[0])
+                path = url.path.removeprefix("/api/segmentation")
+                limit = MAX_UPLOAD if path in ("/project", "/resume", "/spectra") else 32 * 1024**2 if path in ("/save-session", "/quality/start", "/quality/csv", "/movie") else 2**31 if path in ("/masks", "/masks-z-as-time", "/static-import") else 1_000_000
+                if not 0 < length <= limit:
+                    raise ValueError("Invalid upload size. Project ZIPs must be at most 1 GiB.")
+                with session.lock:
+                    if path == "/project":
+                        return self.json(session.segmentation.upload(self.rfile, length))
+                    data, mime = session.segmentation.request(
+                        session, path, self.rfile.read(length), self.headers.get("X-Stack")
+                    )
+                return self.json(data) if mime == "application/json" else self.send(data, mime)
             if url.path in {"/api/upload-csv", "/api/datasets/upload-csv"}:
                 imported = streamed_raw_upload(self.rfile, length)
                 if url.path == "/api/datasets/upload-csv":
@@ -2693,7 +2717,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "Not found"}, 404)
             with session.lock:
                 self.json(routes[url.path](payload))
-        except (ValueError, KeyError, RuntimeError, OSError, TypeError, zipfile.BadZipFile, EOFError, IndexError, AttributeError) as exc:
+        except (ValueError, KeyError, RuntimeError, OSError, TypeError, zipfile.BadZipFile, EOFError, IndexError, AttributeError, OverflowError) as exc:
             self.json({"error": str(exc)}, 400)
 
 

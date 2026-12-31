@@ -1415,3 +1415,15 @@ async function refreshBackgroundStats(){
   try{const result=await api('/api/background-stats',payload);if(revision!==backgroundRevision||state.step!==8)return;backgroundRows=result.records;drawAll();}
   catch(error){if(revision===backgroundRevision)notify(error.message,true);}
 }
+
+// Keep the editor alive when returning to processing so manual edits survive.
+const segmentationDialog = $('#segmentation-dialog');
+for (const button of $$('#open-segmentation,[data-segment]')) {
+  button.onclick = () => {
+    segmentationDialog.showModal();
+    const frame = $('#segmentation-editor');
+    if (!frame.hasAttribute('src')) frame.src = datasetURL('/segmentation');
+    else frame.contentWindow.postMessage({type:'refresh-sources'}, location.origin);
+  };
+}
+$('#close-segmentation').onclick = () => segmentationDialog.close();

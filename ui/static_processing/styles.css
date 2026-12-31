@@ -165,3 +165,9 @@ body.busy .gold-side label{pointer-events:none}
 #r0-bar{display:block;width:100%;height:12px;accent-color:var(--green);margin:12px 0 6px}
 #r0-detail{font-variant-numeric:tabular-nums}
 body.busy #r0-cancel,#r0-cancel{float:right;pointer-events:auto;opacity:1;padding:6px 14px}
+
+#segmentation-dialog{width:96vw;height:95vh;max-width:1760px;max-height:98vh;padding:0;border:1px solid var(--line);border-radius:16px;background:#f4f7f5;color:inherit}
+#segmentation-dialog[open]{display:flex;flex-direction:column}
+#segmentation-dialog::backdrop{background:rgba(13,36,32,.5)}
+#segmentation-dialog .toolbar{justify-content:space-between;background:white;padding:10px 20px;border-bottom:1px solid var(--line);margin:0}
+#segmentation-editor{width:100%;flex:1;min-height:0;border:0}

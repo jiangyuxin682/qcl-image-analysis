@@ -1,4 +1,4 @@
-"""Local, persistent Cellpose inference for Section 6. No tracking state or files."""
+"""Local, persistent Cellpose inference for reference selection and segmentation."""
 import atexit
 import json
 import os
@@ -70,7 +70,7 @@ class CellposeRunner:
         response = json.loads(line)
         if "error" in response:
             raise ValueError(f"Cellpose-SAM: {response['error']}. Check the tracking environment "
-                             "or choose Robust automatic or a manual ROI.")
+                             "and model settings.")
 
     def segment(self, frame, settings, ready):
         with self.lock:
@@ -79,7 +79,7 @@ class CellposeRunner:
                 venv = root / ".venv-tracking" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
                 python = os.environ.get("QCL_CELLPOSE_PYTHON") or (venv if venv.exists() else sys.executable)
                 if getattr(sys, "frozen", False) and python == sys.executable:
-                    raise ValueError("Cellpose needs a tracking Python environment. Choose Robust automatic or a manual ROI.")
+                    raise ValueError("Cellpose needs a tracking Python environment. Set QCL_CELLPOSE_PYTHON.")
                 self.process = subprocess.Popen([python, "-I", "-u", __file__],
                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             try:

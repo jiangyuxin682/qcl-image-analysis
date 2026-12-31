@@ -1,0 +1,59 @@
+/* Ground Truth keeps the main editor in acquisition coordinates. */
+#gtOpen[hidden],#gtHead[hidden],#gtSide[hidden],#gtHead [hidden],#gtSide [hidden],
+body.annotating #actions,body.annotating #import,body.annotating #qualityToggle,
+body.annotating #flagMode,body.annotating #qcFocus,body.annotating #gallery{display:none}
+body.annotating main{max-width:1800px}
+body.annotating #workspace{display:grid;grid-template-columns:minmax(265px,300px) minmax(0,1fr);align-items:start;gap:14px}
+body.annotating #viewer{position:static;padding:16px}
+body.annotating #viewer #panels canvas{height:clamp(220px,36vh,540px)}
+body.annotating #workspace:not(.compare) #viewer #panels canvas{height:clamp(300px,46vh,680px)}
+body.annotating #tools button,body.annotating #viewer button,#gtSide button,#gtHead button{padding:7px 10px;font-size:13px}
+#gtSide{position:sticky;top:84px;max-height:calc(100vh - 105px);overflow:auto;padding:15px}
+#gtHead{margin:0 0 14px;padding:13px 18px}
+#gtHead progress{max-width:210px;flex:1;min-width:80px}
+#gtHead p{margin:6px 0 0}
+#gtHead b{color:#115c50;font-size:16px}
+.gtLine{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#gtSide h3{font-size:15px;margin:0 0 8px}
+#gtSide label{font-size:12px;margin:6px 0}
+#gtSide select{font-size:13px;margin:3px 0 5px;padding:7px;min-width:0}
+#gtSide .gtLine select{flex:1}
+#gtSide #gtOrder{flex:1.3}
+#gtSide #gtList{font-variant-numeric:tabular-nums;padding:3px;height:160px}
+#gtList option{padding:4px 7px;border-radius:4px}
+#gtList option:checked{background:#146e60 linear-gradient(#146e60,#146e60);color:white}
+#gtList option[data-flag=true]{color:#a44a15}
+#gtSide #gtBtns button{font-size:12px;padding:6px}
+#gtSide .hint,#gtTimeline .hint{font-size:12px;line-height:1.5}
+#gtSide button[aria-pressed=true]{background:var(--green);color:white}
+#gtSide details,#gtTimeline details{margin-top:10px;border-top:1px solid #dee7e2;padding-top:9px}
+#gtSide summary,#gtTimeline summary{font-size:14px;color:#185e50;font-weight:650;cursor:pointer}
+#gtQueue{margin-bottom:10px;border-bottom:1px solid #dee7e2}
+#gtNotice{border-radius:9px;padding:8px 10px;background:#eef6f2;margin-top:8px;font-size:13px}
+#gtIssue{flex:1;color:#935020}
+#gtPick{margin:8px 0 0;padding:9px;background:#fff1d8;border-radius:6px}
+#gtPickHint{margin-right:8px}
+#gtTimeline{margin:4px 0 12px}
+#gtTimeline #gtMetric{padding:5px 8px;margin:8px 0;font-size:13px}
+#gtTimeline #gtGraph{width:100%;height:96px;cursor:crosshair;display:block;transform:none}
+#gtValue{font-size:13px;color:#236454;font-variant-numeric:tabular-nums}
+#gtTiles{display:grid;gap:5px;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));max-height:370px;overflow:auto;margin-top:8px}
+#viewer #gtTiles button{padding:1px;border:2px solid transparent;border-radius:7px;background:#17372f;color:white;font-size:11px;line-height:18px}
+#viewer #gtTiles button.warning{background:#8a4231}
+#viewer #gtTiles button[aria-current=true]{border-color:#ffa31f}
+#gtTiles canvas{display:block;width:100%;aspect-ratio:1;border-radius:4px}
+#gtDialog,#gtBatch{width:min(720px,93vw);padding:20px;border-radius:14px;border:1px solid #d8e4dc;max-height:92vh;color:#163930}
+#gtDialog::backdrop,#gtBatch::backdrop{background:#0a261c92}
+#gtDialog h2,#gtBatch h2{margin:0;font-size:18px}
+#gtBatch{width:min(470px,93vw);font-size:14px}
+#gtBatch .gtLine{justify-content:space-between;gap:12px}
+#gtBounds .gtLine label{flex:1;min-width:110px}
+#gtPreviewCount{background:#edf7f3;border-radius:8px;padding:12px;line-height:1.5}
+#gtBatch .hint{margin-bottom:18px}
+#gtDialog p{font-size:13px;line-height:1.45}
+#gtPictures{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#gtPictures span{font-size:12px;line-height:1.8;font-weight:600}
+#gtPictures img{display:block;width:100%;height:clamp(110px,18vh,210px);object-fit:contain;background:#152d26;border-radius:7px;image-rendering:pixelated}
+#gtDialog .gtLine{justify-content:space-between}
+#gtReasonText{color:#874318}
+@media(max-width:920px){body.annotating #workspace{grid-template-columns:1fr}#gtSide{position:static;max-height:none;grid-row:2}#gtHead progress{display:none}}

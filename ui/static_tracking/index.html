@@ -13,10 +13,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 #panels canvas{display:block;background:#13241f;width:100%;height:clamp(260px,48vh,650px);border-radius:9px;touch-action:none;cursor:grab}
 #panels figcaption{padding:5px;color:var(--muted);font-size:12px}
 #panels canvas.editable{cursor:crosshair}
-#workspace.compare{display:block}
-.compare #viewer{position:static}
 .compare #panels{grid-template-columns:repeat(3,minmax(0,1fr))}
-.compare #panels canvas{height:clamp(220px,27vw,540px)}
 .compare #center{outline:2px solid var(--green)}
 #viewer .inline{flex-wrap:wrap}
 #viewer button{padding:8px 12px}
@@ -34,95 +31,485 @@ progress{width:100%;accent-color:var(--green)}
 #workspace{align-items:start}
 #viewer{position:sticky;top:15px}
 #counter{font-variant-numeric:tabular-nums}
-@media(max-width:1050px){#workspace{grid-template-columns:1fr}#viewer{position:static}}
 #qcFocus{background:#eaf5f0;padding:10px;border-radius:8px;margin:8px 0}
 #qcFocus p{color:#114f46;font-weight:600}
 #qcEvents{padding:4px;overflow:auto;margin-bottom:10px}
 #qcEvents option{padding:6px}
 #temporal summary{cursor:pointer;margin:15px 0}
-#qcRun{margin-top:10px}
+#stale{color:#993c25}
+
+#processingSource .fields{align-items:start}
+#rawPrompt{margin:10px 0 16px;padding:12px 14px;background:#f0f7f4;border:1px solid #d6e7de;border-radius:9px}
+#rawPrompt p{margin:4px 0 10px;overflow-wrap:anywhere}
+#rawPrompt .inline{flex-wrap:wrap}
+main{margin:0 auto;padding:20px 28px;max-width:1600px}
+header{margin:0 0 16px;padding-bottom:14px}
+header h1{font-size:22px;margin:4px 0 0}
+.card{padding:18px;margin-bottom:14px}
+summary{cursor:pointer;color:#236453;font-weight:600;font-size:13px;margin:12px 0}
+#import summary:first-child{margin:0}
+#import[open]>summary{margin-bottom:16px}
+#info{margin-left:12px;color:#597169;font-weight:400}
+#existing{margin-top:16px}
+#count{margin-right:auto}
+#viewer .toolbar{margin-bottom:4px;align-items:center}
+#viewer .toolbar h3{margin:0 auto 0 0}
+#viewer .toolbar label{display:flex;align-items:center;gap:8px}
+#mode{margin:0}
+#workspace{grid-template-columns:minmax(0,1fr) minmax(310px,350px);gap:16px}
+#actions h3{margin:0 0 12px}
+#actions .inline{flex-wrap:wrap}
+#actions details summary{margin:12px 0}
+#staticPanel[open]{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #dce9e2}
+#actions .hint,#detail,#qcStatus{font-size:12px;line-height:1.45}
+#actions button{padding:10px 12px}
+#qcEvents{font-size:12px}
+#qcRun{margin-top:0}
+#qcFocus{font-size:13px}
+#editor summary{margin:10px 0 0}
+#tools{margin-top:10px}
+#panels canvas,.compare #panels canvas{height:clamp(240px,46vh,600px)}
+.compare #panels canvas{height:clamp(170px,21vw,450px)}
+@media(max-width:1000px){main{padding:14px}#workspace,#workspace.compare{grid-template-columns:1fr}#workspace #viewer,#workspace.compare #viewer{position:static}#actions{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}}
+#reviewBar select,#qcFocus select{width:auto;max-width:100%;margin:0;padding:5px 8px;font-size:12px}
+#qcFocus .inline{gap:6px;margin:5px 0}
+#qcFocus button,#reviewBar button{padding:6px 9px;font-size:12px}
+#qcFocus #qcLabel{font-weight:500;margin:4px 0}
+kbd{font:inherit;color:inherit;opacity:.8;border:1px solid currentColor;border-radius:4px;padding:0 4px;font-size:.9em}
+#strip{display:flex;gap:4px;overflow:auto;margin:8px 0}
+#strip button{flex:1 0 62px;max-width:125px;padding:2px;background:#13302d;color:#fff;border:2px solid transparent;border-radius:7px}
+#strip [aria-current=true]{border-color:#fcad36}
+#strip canvas{width:100%;display:block;aspect-ratio:1/1}
+#strip:empty{display:none}
+#decision{padding:6px 0;border-top:1px solid #c8ded5}
+#shortcutList{line-height:1.8}
+#galleryGrid{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+#galleryGrid canvas{width:33.3%;vertical-align:middle}
+#galleryGrid button{text-align:left}
+#galleryGrid small{display:block;margin:4px 0}
+#recovery,#saveStatus{font-size:12px;color:var(--muted)}
+#qcEvents{width:100%;white-space:nowrap}
+#reviewBar{margin:4px 0}
+#viewer:has(#qcFocus:not([hidden])) #panels canvas{height:clamp(160px,29vh,370px)}
+#viewer:has(#qcFocus:not([hidden])){position:static}
+#projectButtons{margin:10px 0;flex-wrap:wrap}
+#shortcuts{font-size:12px}
+#filmHelp{font-size:12px;color:#47615c}
+#cellQuality{border-top:3px solid var(--green)}
+#cellQuality .inline,#qualityLegend{flex-wrap:wrap;gap:7px}
+#cellQuality h3{margin:0 auto 0 0}
+#cellQuality p{margin:8px 0}
+#qualityStatus,#qualityLegend,#qualityInfo,#qualitySummary{font-size:12px;line-height:1.5}
+#qualityLegend{background:#edf6f2;border-radius:7px;padding:8px 12px;margin-top:10px}
+#qualityLegend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px}
+#qualityInfo{padding:12px;margin-top:10px;border:1px solid #d5e7de;border-radius:9px;overflow:auto}
+#qualityInfo table,#qualitySummary table{font-size:12px;border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+#qualityInfo td,#qualityInfo th,#qualitySummary td,#qualitySummary th{padding:4px;text-align:right;background:transparent;white-space:nowrap}
+#qualityInfo tr>:first-child,#qualitySummary tr>:first-child{text-align:left}
+#qualitySummary canvas{width:100%;height:72px;display:block;margin:7px 0}
+#qualitySummary b{display:block;margin-top:10px}
+#qualityStrip{height:8px;background:#dee8e4;display:flex;overflow:hidden;border-radius:6px}
+#qualityStrip span{display:block}
+#qualityCount{font-size:13px;font-weight:600;color:#13554d}
+#qualitySummary,#qualityAdvanced{border-top:1px solid #e5eee8;margin-top:10px}
+#qualityInfo .inline b{margin-right:auto}
+#actions #qualityRun,#viewer #qualityToggle{padding:7px 10px}
+#qualityControls select,#qualityControls input[type=number]{padding:7px;margin:4px 0 6px}
+#qualityNote{color:#7e5229;overflow-wrap:anywhere}
+#qualityControls .check{margin:8px 0}
+#enhanced{margin-bottom:10px}
+#enhanced select,#reviewOrder{margin:4px 0}
+#enhancedHint{margin:5px 0;line-height:1.45}
+#agreementLegend{margin:8px 0;padding:8px 12px;border-radius:7px;background:#edf6f2;font-size:12px;line-height:1.5}
+#enhancedLink{font-size:12px;padding:5px 9px}
+#qualityInfo .warning{color:#945423}
+header{position:sticky;top:0;z-index:4;background:#f4f7f5;gap:10px;flex-wrap:wrap;padding:10px 0}
+main{padding-top:0}
+#viewer{top:85px;scroll-margin-top:85px}
+#saveBar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-left:auto}
+#saveBar small{display:block;text-align:right;font-size:12px}
+#zipState{color:#94601c}
+#saveBar[hidden],#actions [hidden],#viewer [hidden],header [hidden]{display:none}
+#viewer select{width:auto;max-width:100%}
+#viewer .toolbar label{max-width:min(100%,305px);min-width:0}
+#viewer .toolbar #mode{width:220px;min-width:0;max-width:calc(100% - 42px)}
+#viewer #speed{margin:0;padding:7px}
+#viewer #viewBand{max-width:min(100%,190px)}
+#qcList>.inline{margin:12px 0}
+#actions #qcList button{font-size:12px;padding:9px}
+#actions #qcForm summary{margin:8px 0 0}
+#actions #qcForm details[open] summary{margin-bottom:10px}
+#actions #qualityNote:empty{display:none}
+#actions #temporal #qcStatus{margin:9px 0 4px}
+#actions #reviewSummary{margin-top:4px}
+#actions #qcEvents{margin-bottom:0}
+#actions #orderLabel{margin-bottom:3px}
+#qualityAdvanced[open] #qualityNote{margin-bottom:12px}
+#viewer .toolbar #counter{overflow-wrap:anywhere}
+#viewer .toolbar label,#workspace>*{min-width:0}
+#viewer .toolbar{gap:8px}
+#viewer .inline{gap:7px}
+#viewer .viewTools button,#viewer .viewTools select{padding:6px 10px;font-size:12px;margin:0}
+#viewer [aria-pressed="true"]{background:#146c5b;color:white}
+#viewer canvas{transform:scale(var(--mirror-x,1),var(--mirror-y,1))}
+#viewer #center.flagging{cursor:crosshair}
+#flagHint{color:#16634e;margin:5px 0}
+#viewer .direction{display:flex;align-items:center;gap:4px}
+#viewer .direction button{min-width:44px}
+#viewer .viewTools{margin:10px 0}
+#viewer .viewTools .check{margin:0}
+#qcFocus #strip button{max-width:94px}
+#viewer #qcLabel{overflow-wrap:anywhere}
+#qcFocus #member{max-width:min(100%,350px)}
+#actions h3 small{color:var(--green);margin-right:7px;font-size:12px;letter-spacing:1px}
+#actions #qcList select{margin:4px 0 8px}
+#actions #qcEvents{font-size:12px;padding:3px}
+#actions .card{padding:16px}
+#actions #qcStatus{font-weight:600;color:#275c4e}
+#actions #qcRun{padding:6px 10px}
+#actions #temporal .inline h3{margin:0 auto 0 0}
+#actions #handoff{width:100%}
+#actions #projectHint{margin:4px 0 12px}
+#actions #trackHint{margin:8px 0 0}
+#reviewSummary{font-size:12px;color:#586f68}
+#qualityInfo summary{margin:6px 0}
+#qualityInfo .inline{justify-content:space-between}
+#qualityInfo details{margin-top:10px}
+#qualityInfo button{margin:5px 5px 0 0}
+#workspace.focus{grid-template-columns:minmax(0,1fr)}
+#workspace.focus #actions,body:has(#workspace.focus) #import,#workspace.focus #qualityToggle{display:none}
+#workspace.focus #viewer #panels canvas{height:clamp(230px,calc(100vh - 565px),690px)}
+#workspace.focus #viewer{padding:12px 18px}
+#workspace.focus #qcFocus{margin:6px 0;padding:5px 10px}
+#workspace.focus #strip{margin:3px 0}
+#workspace.focus #strip button{max-width:76px}
+#workspace.focus #strip button[aria-current=true]{border-color:#f7ad30}
+#viewer:has(#qcFocus:not([hidden])) #tools{gap:5px}
+#viewer:has(#qcFocus:not([hidden])) #tools button{font-size:12px;padding:6px 10px}
+#viewer #shortcuts{margin:10px 0 0}
+#shortcuts summary{margin:4px 0}
+#actions #export>summary{margin:0}
+#actions #export[open]>summary{margin-bottom:12px}
+#editor,#shortcuts{scroll-margin-top:95px}
+#propDialog{color:#203b32;border:1px solid #cadaD2;border-radius:16px;width:min(650px,94vw);max-height:90vh;padding:20px;box-shadow:0 14px 60px #123b302f}
+#propDialog::backdrop{background:#0d271e90}
+#propDialog h2{font-size:19px;margin:0 0 6px}
+#propDialog .inline{flex-wrap:wrap;gap:10px}
+#propDialog select{margin:0;width:auto}
+#propDialog img{display:block;object-fit:contain;background:#13241f;border-radius:8px;width:100%;height:clamp(120px,21vh,210px)}
+#propDialog #propSeed{height:110px;width:110px}
+#propDialog .seedBox{display:flex;gap:16px;align-items:center;margin-bottom:14px}
+#propDialog .propRow{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid #d8e7e0;padding:10px 0}
+#propDialog .propRow label{grid-column:1/-1;display:flex;align-items:center;gap:7px;cursor:pointer}
+#propDialog .propRow input{width:18px;height:18px;margin:0;accent-color:var(--green)}
+#propDialog .propRow span{font-size:12px;color:#47645a;line-height:1.8}
+#propDialog .propFooter{position:sticky;bottom:-20px;background:white;padding:12px 0 16px;border-top:1px solid #d8e7e0;justify-content:space-between}
+#propStatus{white-space:pre-line;font-size:14px;color:#805014}
+#propDialog .hint{margin:6px 0}
+@media(max-width:800px){header{position:static}#viewer{scroll-margin-top:0}#saveBar{margin:0}#saveBar small{text-align:left}
+#workspace.focus #viewer #panels canvas{height:170px}#workspace.focus #viewer #panels #center{height:270px}}
 </style>
-<script defer src="/app.js"></script>
+<script defer src="/cell-quality.js"></script>
+<script defer src="/segmentation.js"></script>
+<link rel="stylesheet" href="/truth.css">
+<script defer src="/truth.js"></script>
 </head>
 <body>
-<aside>
-  <div class="brand"><span class="logo">Q</span><div><b>QCL</b><small>SEGMENTATION LAB</small></div></div>
-  <nav>
-    <button class="active" data-target="import"><i>1</i>Import stack</button>
-    <button disabled data-target="workspace"><i>2</i>Segment &amp; inspect</button>
-    <button disabled data-target="temporal"><i>3</i>Temporal QC</button>
-    <button disabled data-target="editor"><i>4</i>Correct masks</button>
-    <button disabled data-target="export"><i>5</i>Export masks</button>
-  </nav>
-  <div class="sidebar-note">Local analysis · Original files preserved<br>One stack per server. Export before replacing the stack or closing this tab.</div>
-</aside>
 <main>
-<header><div><small class="eyebrow">TIME-LAPSE MICROSCOPY</small><h1>Cellpose-SAM segmentation</h1></div><span class="badge" id="status">Waiting for data</span></header>
-<section class="card" id="import">
-  <h3>01 · Import a grayscale TIFF stack</h3>
+<header><div><h1 id="pageTitle">Cell segmentation</h1></div>
+<button id="gtOpen" class="secondary" hidden>Ground Truth</button>
+<div id="saveBar" hidden>
+<div><small id="saveStatus" role="status"></small><small id="zipState"></small></div>
+<button class="primary" id="saveProject">Save ZIP</button></div>
+<span class="badge" id="status">Waiting for data</span></header>
+<details class="card" id="import" open>
+  <summary><b>Image source</b> <span id="info">Select images to start</span></summary>
+  <div class="inline" id="projectButtons">
+    <button class="secondary" id="resume">Open segmentation ZIP</button>
+    <input type="file" id="resumeFile" hidden accept=".zip,application/zip">
+    <button class="secondary" id="recover" hidden>Resume autosave</button>
+    <span id="recovery"></span>
+  </div>
+  <fieldset id="processingSource" hidden>
+
+    <div class="fields">
+      <label>Start fresh<select id="origin"><option value="current">Current processing</option><option value="zip">Processing ZIP</option></select></label>
+      <label id="zipPicker" hidden>Processing project · up to 1 GiB<input type="file" id="projectZip" accept=".zip,application/zip"></label>
+    </div>
+    <p class="hint" id="sourceHint"></p>
+    <div id="rawPrompt" hidden>
+      <strong id="rawTitle">Raw images are missing from this ZIP</strong>
+      <p id="rawHint" class="hint" role="status"></p>
+      <div class="inline">
+        <button type="button" id="chooseRaw" class="primary">Choose raw image folder</button>
+        <button type="button" id="skipRaw" class="secondary">Use processed images only</button>
+      </div>
+    </div>
+    <div class="fields">
+      <label>Image stage<select id="stage"></select></label>
+      <label>Wavenumber · cm⁻¹<select id="band"></select></label>
+    </div>
+    <button class="primary" id="loadImages">Load images</button>
+    <p class="hint">Loads a snapshot in acquisition order. Changing processing settings leaves your current masks intact. Reload images to use new values.</p>
+    <p id="stale" role="alert" hidden>Processing changed since this snapshot. Export edits before reloading.</p>
+  </fieldset>
+  <div id="tiffSource">
+
   <label>One 2D image per time point · .tif or .tiff
     <input id="file" disabled type="file" accept=".tif,.tiff,image/tiff">
   </label>
-  <p id="info" class="hint">Pages are read in file order. Each frame is segmented independently.</p>
-  <label>Import existing mask TIFF · optional, after loading the image stack
+  </div>
+  <details id="existing" hidden><summary>Import existing masks</summary>
+  <label>Matching mask TIFF
     <input id="maskFile" type="file" disabled accept=".tif,.tiff,image/tiff">
   </label>
   <p id="maskInfo" class="hint">Use the matching integer label stack in the same frame order. Background = 0, one distinct ID per cell.</p>
-</section>
+  </details>
+</details>
 <div id="message" role="alert"></div>
 <div id="analysis" hidden>
+<section id="gtHead" class="card" hidden>
+  <div class="gtLine">
+    <b id="gtTitle"></b><span id="gtCount"></span><progress id="gtProgress" max="1" value="0"></progress>
+    <button id="gtBuild" class="primary">Confirm F1 &amp; build trajectories</button>
+    <button id="gtBack" class="secondary">↑ Previous cell</button>
+    <button id="gtConfirm" class="primary">Confirm cell &amp; next ↵</button>
+    <button id="gtBulk" class="secondary">Confirm entire trajectory…</button>
+    <button id="gtNext" class="secondary">Skip ↓</button>
+  </div>
+  <p id="gtTip" class="hint" role="status"></p>
+</section>
 <div class="columns" id="workspace">
+<section class="card" id="gtSide" hidden>
+  <div id="gtQueue">
+    <h3>Cells</h3>
+    <div class="gtLine"><select id="gtOrder" aria-label="Trajectory order">
+      <option value="family">Family first</option><option value="initial">Initial cells first</option>
+    </select><select id="gtFilter" aria-label="Cell status">
+      <option value="all">All</option><option value="pending">Pending</option>
+      <option value="recheck">Recheck</option><option value="edge">Boundary</option>
+      <option value="gaps">Gaps</option><option value="uncertain">Uncertain</option>
+    </select></div>
+    <select size="7" id="gtList" aria-label="Select cell"></select>
+    <div class="gtLine"><label class="check"><input type="checkbox" id="gtFollow" checked>Follow cell</label>
+    <button id="gtFull" class="secondary">Full field</button></div>
+    <p id="gtLineage" class="hint"></p>
+  </div>
+  <h3 id="gtObs">Observation</h3>
+  <div class="gtLine" id="gtBtns">
+    <button class="secondary" id="gtGood">Confirm · C</button>
+    <button class="secondary" id="gtMaybe">Uncertain · U</button>
+    <button class="secondary" id="gtBad">Unresolvable · X</button>
+  </div>
+  <label>Confidence<select id="gtStatus"></select></label>
+  <label>Reason · optional<select id="gtReason"></select></label>
+  <label>Cell state<select id="gtState"></select></label>
+  <label>Error type<select id="gtError"></select></label>
+  <div id="gtIds">
+    <details><summary>Identity &amp; division</summary>
+      <p class="hint">Select a cell in the list, then go to the frame to change.</p>
+      <div class="gtLine">
+        <button class="secondary" id="gtAssign">Assign ID</button>
+        <button class="secondary" id="gtSwap">Swap from here</button>
+        <button class="secondary" id="gtBreak">Break here</button>
+        <button class="secondary" id="gtJoin">Reconnect</button>
+        <button class="secondary" id="gtInvisible">Mark invisible</button>
+        <button class="secondary" id="gtRemove">Remove event</button>
+        <button class="secondary" id="gtDivision">Mark division</button>
+        <button class="secondary" id="gtUnlink">Unlink division</button>
+      </div>
+    </details>
+    <details id="gtCompleteness"><summary>Coverage &amp; export</summary>
+      <p id="gtSummary" class="hint"></p>
+      <p class="hint">Inspect the full field for missed cells. Use Draw to add visible regions. Unchecked fields and uncertain masks remain marked in both exports.</p>
+      <div class="gtLine">
+        <button class="secondary" id="gtFind">Next issue</button>
+        <button class="secondary" id="gtInspect">Next unchecked field</button>
+        <button class="secondary" id="gtField">Field checked</button>
+        <button class="secondary" id="gtFrameConfirm">Confirm visible masks</button>
+        <button class="secondary" id="gtSeg">Segmentation ZIP</button>
+        <button class="secondary" id="gtTracks">Tracking ZIP</button>
+      </div>
+      <p class="hint">Use Save ZIP above to resume editing. The two exports are for analysis.</p>
+      <p class="hint" id="gtSources"></p>
+    </details>
+  </div>
+</section>
 <section class="card" id="viewer">
   <div class="toolbar"><h3 id="counter">Frame 1</h3>
-    <label>View<select id="mode"><option>Outline</option><option>Masks</option><option>Original</option></select></label>
+    <button class="secondary" id="qualityToggle" hidden>Show QC</button>
+    <label>View<select id="mode"><option>Outline</option><option value="Masks">Footprint masks</option><option value="Signal">Near-field signal</option><option>Before edits</option><option value="Original">Image only</option><option value="Static">Static map</option><option value="Corrected">Corrected input</option></select></label>
   </div>
-  <div class="inline">
+  <div class="inline viewTools">
     <button class="secondary" id="minus" aria-label="Zoom out">−</button>
     <b id="zoom">1×</b>
     <button class="secondary" id="plus" aria-label="Zoom in">+</button>
     <button class="secondary" id="fit">Fit</button>
-    <label class="check"><input type="checkbox" id="compare">Compare adjacent frames</label>
+    <select id="viewBand" title="Reference views show the primary mask over the selected band." aria-label="Display band · B" style="width:auto;margin:0" hidden></select>
+    <label class="check"><input type="checkbox" id="compare">Adjacent frames</label>
+    <div class="direction" role="group" aria-label="Flip all frames">
+      <button class="secondary" id="flipH" aria-pressed="false" aria-label="Flip horizontal" title="Flip horizontal · mirror left and right across the entire stack">↔ Flip H</button>
+      <button class="secondary" id="flipV" aria-pressed="false" aria-label="Flip vertical" title="Flip vertical · mirror top and bottom across the entire stack">↕ Flip V</button>
+    </div>
+    <button class="secondary" id="flagMode" aria-pressed="false" title="Click a mask to add it to Review">Flag <kbd>F</kbd></button>
   </div>
-  <div id="editor">
-    <h3>04 · Correct masks</h3>
-    <div class="inline" id="tools"></div>
-    <p id="guide" class="hint"></p>
-    <div class="inline">
-      <button class="secondary" id="undo">Undo</button>
-      <button class="secondary" id="redo">Redo</button>
-      <button class="secondary" id="reset">Reset frame</button>
-      <button class="secondary" id="cancel" disabled>Cancel</button>
+    <div id="flagHint" class="hint" role="status" hidden></div>
+    <div id="agreementLegend" hidden></div>
+    <div id="qualityLegend" class="inline" hidden>
+      <b id="qualityFrame"></b>
+      <span><i style="background:#1dad83"></i>Pass</span>
+      <span><i style="background:#eab044"></i>Review</span>
+      <span><i style="background:#f25b59"></i>Low quality</span>
+      <span><i style="background:#549bea"></i>Edited</span>
+      <span><i style="background:#b35aff"></i>Edge contact</span><span>Click a cell for details · Shift-drag to pan</span>
     </div>
     <div id="qcFocus" hidden>
+      <div class="inline"><b id="eventNo"></b><select id="member" aria-label="Related findings"></select>
+        <button class="secondary" id="qcClose">Exit review</button>
+      </div>
       <p id="qcLabel"></p>
+      <div id="decision" hidden>
+        <div class="inline"><b>Division</b>
+        <select id="division" aria-label="Division decision"><option value="">Choose…</option><option value="2">1 → 2</option><option value="3">1 → 3</option><option value="other">Other</option><option value="no">No division</option><option value="unknown">Uncertain</option></select>
+        <input id="childCount" type="number" min="2" max="99" value="4" style="width:65px;margin:0" hidden aria-label="Number of daughter cells">
+        <button id="record" class="secondary">Record</button><small id="decisionText"></small></div>
+      </div>
+      <div id="strip"></div>
+      <div id="filmHelp" hidden>← → Frames　 ↑ ↓ Events　 Space Play　 H Outlines　 B Band　 F Flag　 ? Shortcuts</div>
       <div class="inline">
-        <button class="secondary" id="qcBack">Previous event</button>
-        <button class="secondary" id="qcNext">Next event</button>
+        <button class="secondary" id="qcBack">↑ Previous</button>
+        <button class="secondary" id="qcNext">↓ Next</button>
         <button class="primary" id="qcPreview">Preview split</button>
-        <button class="secondary" id="qcClose">Hide event</button>
+        <button class="secondary" id="followFrame" hidden></button>
+        <button class="secondary" id="dismiss">Keep <kbd>K</kbd></button>
+        <button class="secondary" id="editHere">Edit <kbd>E</kbd></button>
+        <button class="secondary" id="skip">Skip event <kbd>S</kbd></button>
+        <button class="secondary" id="keepGroup">Keep remaining</button>
+        <button class="secondary" id="reopen" hidden>Reopen finding</button>
       </div>
     </div>
-    <p id="pending" role="status" hidden>Preview only · <span id="proposal"></span> <button class="primary" id="apply">Apply edit</button></p>
+    <div id="gallery" hidden><div class="inline"><button class="secondary" id="galleryBack">Previous page</button><b id="page"></b><button class="secondary" id="galleryNext">Next page</button><button class="secondary" id="galleryClose">Close gallery</button></div>
+    <p class="hint">Previous · Current · Next. Select a tile to inspect the event.</p><div id="galleryGrid"></div></div>
+    <p id="pending" role="status" hidden>Preview only · <span id="proposal"></span> <button class="primary" id="apply">Apply edit ↵</button> <button class="secondary" id="discard">Cancel Esc</button></p>
+  <div id="gtNotice" hidden>
+    <div class="gtLine"><b id="gtCurrent"></b><span id="gtIssue"></span>
+    <button class="secondary" id="gtRepair">Repair frame · R</button>
+    <button class="secondary" id="gtSelect">Select cell</button></div>
+    <div id="gtPick" hidden><span id="gtPickHint"></span>
+    <button id="gtUse" class="primary">Continue</button><button id="gtCancel" class="secondary">Cancel</button></div>
   </div>
   <div id="panels">
     <figure hidden><figcaption></figcaption><canvas id="before" aria-label="Previous frame"></canvas></figure>
     <figure id="middle"><figcaption></figcaption><canvas id="center" aria-label="Current frame mask editor"></canvas></figure>
     <figure hidden><figcaption></figcaption><canvas id="after" aria-label="Next frame"></canvas></figure>
   </div>
+  <div id="qualityInfo" hidden></div>
   <div class="inline">
+    <button class="secondary" id="play">▶ Play</button>
+    <button class="secondary" id="gtReturn" hidden>↩ Back to F1</button>
+    <select id="speed" aria-label="Playback speed"><option>1 fps</option><option selected>2 fps</option><option>4 fps</option><option>8 fps</option></select>
     <button id="prev" class="secondary" aria-label="Previous frame">◀</button>
     <input id="jump" type="number" min="1" value="1" aria-label="Jump to frame">
     <input id="frame" type="range" min="1" value="1" aria-label="Frame">
     <button id="next" class="secondary" aria-label="Next frame">▶</button>
   </div>
-  <p id="count" role="status"></p>
-  <small>Display stretches each frame to the 1st–99th percentiles. Colors identify masks within this frame only.</small>
+  <div class="inline">
+    <p id="count" role="status"></p>
+    <button class="secondary" id="undoAccepted" hidden>Undo last accepted edit</button>
+    <button class="secondary" id="undo">Undo</button>
+    <button class="secondary" id="redo">Redo</button>
+    <button class="secondary" id="cancel" disabled>Cancel</button>
+  </div>
+
+  <div id="gtTimeline" hidden>
+    <div class="gtLine"><button class="secondary" id="gtProblem">Next flagged frame</button>
+      <span class="hint">Yellow · selected　Green · confirmed　Red · check　Orange · uncertain　Gray · boundary</span></div>
+    <details id="gtPlot" open><summary>Trajectory measurements</summary>
+      <div class="gtLine"><select id="gtMetric" aria-label="Measurement">
+        <option value="area">Area · px²</option>
+        <option value="1555">Mean · 1555</option><option value="1658">Mean · 1658</option>
+        <option value="sum1555">Integrated · 1555</option><option value="sum1658">Integrated · 1658</option>
+        <option value="motion">Displacement · px/frame</option>
+        <option value="agreement">Segmentation agreement · IoU</option>
+        <option value="match">Identity match score</option>
+      </select><span id="gtValue"></span></div>
+      <canvas id="gtGraph" aria-label="Click to jump to a frame"></canvas>
+    </details>
+    <details id="gtGallery"><summary>Cell gallery · all frames</summary>
+      <div id="gtTiles"></div>
+    </details>
+    <p class="hint">↑ ↓ Cells　← → Frames　Space Play　C Confirm frame for this cell　U Uncertain　X Unresolvable　R Repair　P Propagate</p>
+  </div>
+  <details id="editor"><summary>Manual corrections</summary>
+    <div class="inline" id="tools"></div>
+    <p id="guide" class="hint"></p>
+    <p id="lockInfo" class="hint" hidden></p>
+    <div class="inline">
+
+      <button class="secondary" id="reset">Reset frame</button>
+
+    </div>
+  </details>
+  <details id="shortcuts"><summary>Keyboard shortcuts　?</summary><div id="shortcutList">
+    <kbd>F</kbd> Flag a mask　<kbd>↵</kbd> Accept preview　<kbd>K</kbd> Keep finding<br>
+    <kbd>S</kbd> Skip event　<kbd>E</kbd> Edit manually<br>
+    <kbd>↑ ↓</kbd> Events　<kbd>← →</kbd> Frames<br>
+    <kbd>Space</kbd> Play / pause　<kbd>H</kbd> Outlines<br>
+    <kbd>B</kbd> Cycle bands　<kbd>Esc</kbd> Cancel<br>
+    <kbd>M</kbd> Merge　<kbd>D</kbd> Split　<kbd>A</kbd> Add peak<br>
+    <kbd>P</kbd> Propagate correction or lock a mask · click a cell<br>
+    <kbd>Delete</kbd> Delete tool · click to preview<br>
+    <span id="undoHints"></span></div></details>
 </section>
-<div>
+<div id="actions">
 <section class="card">
-  <h3>02 · Segment &amp; inspect</h3>
+  <h3><small>01</small>Segmentation</h3>
+  <fieldset id="enhanced" hidden>
+    <label>Method<select id="enhancedMode">
+      <option value="enhanced">Enhanced QCL</option>
+      <option value="single">Primary only</option>
+    </select></label>
+    <p id="enhancedHint" class="hint"></p>
+    <button type="button" class="secondary" id="enhancedLink" hidden>Link processing ZIP</button>
+  </fieldset>
+  <details id="staticPanel" hidden>
+    <summary id="staticTitle">Static artefacts</summary>
+    <p id="staticInfo" class="hint"></p>
+    <div class="inline">
+      <button class="secondary" id="staticView">Show map</button>
+      <button class="secondary" id="staticSave">Map TIFF</button>
+    </div>
+    <fieldset id="staticControls">
+      <div id="uncertainPanel" hidden>
+        <label>Uncertain locations<select id="uncertainList"></select></label>
+        <div class="inline">
+          <button class="secondary" id="findStatic">Inspect</button>
+          <button class="secondary" id="confirmStatic">Confirm defect</button>
+          <button class="secondary" id="keepStatic">Keep signal</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="staticEnabled">Correct fixed bright and dark spots</label>
+      <label class="check"><input type="checkbox" id="staticEdit">Edit map on image</label>
+      <p class="hint">Click orange to remove a region or click elsewhere to add 3 × 3 pixels. Shift-drag to pan.</p>
+      <div class="inline">
+        <button class="secondary" id="staticReset">Restore auto</button>
+        <button class="secondary" id="staticLoad">Import map</button>
+        <input id="staticFile" type="file" accept=".tif,.tiff" hidden>
+      </div>
+    </fieldset>
+    <p class="hint" id="staticLock" hidden>Save your masks and reload the images to change the map.</p>
+  </details>
   <form id="form">
   <fieldset id="params">
+    <div class="inline"><button class="secondary" id="single">Test this frame</button><button class="primary" id="all">Segment all</button></div>
+    <details><summary>Advanced settings</summary>
+    <div id="enhancedOptions" hidden>
+      <label class="check"><input id="differenceCheck" type="checkbox" checked>Compare 1555 − 1502 absorbance</label>
+      <label class="check"><input id="blendCheck" type="checkbox" checked>Compare 90% 1555 + 10% 1658</label>
+      <label class="check"><input id="recoverCheck" type="checkbox" checked>Suggest missing cells</label>
+      <label class="check"><input id="autoQuality" type="checkbox" checked>Run segmentation QC after Segment all</label>
+      <p class="hint">The difference uses absorbance before baseline correction. The blend uses scaled baseline-corrected bands. Proposals require more than 80 px², 90% free area and support within two frames on each side. Review before adding. Adjust the slower TTA checks under Segmentation QC.</p>
+    </div>
     <label>Model<select id="model"><option value="cpsam_v2">Cellpose-SAM v2</option><option value="cpsam">Cellpose-SAM original</option></select></label>
     <div class="fields">
       <label>Device<select id="device"><option value="auto">Auto</option><option value="cpu">CPU</option></select></label>
@@ -133,7 +520,7 @@ progress{width:100%;accent-color:var(--green)}
       <label class="check"><input id="invert" type="checkbox">Invert input</label>
     </div>
     <p class="hint">Diameter 0 keeps native scale. Lower cell probability to include weaker signals. Invert for dark cells on a bright background.</p>
-    <div class="inline"><button class="secondary" id="single">Run current frame</button><button class="primary" id="all">Run all frames</button></div>
+    </details>
   </fieldset>
   </form>
   <p id="detail" role="status"></p>
@@ -141,42 +528,211 @@ progress{width:100%;accent-color:var(--green)}
   <button class="secondary" id="stop" hidden>Stop after this frame</button>
 </section>
 <section class="card" id="temporal">
-  <h3>03 · Temporal consistency</h3>
-  <p class="hint">Flag a local count drop when total mask area stays stable. Increases are allowed. Large losses and uncertain matches stay review-only.</p>
+  <div class="inline"><h3><small>02</small>Review</h3><button class="secondary" id="qcRun" form="qcForm">Check masks</button></div>
+  <p id="qcStatus" role="status">To import masks, expand Image source.</p>
+  <progress id="reviewProgress" hidden aria-label="Events reviewed"></progress>
+  <div id="reviewSummary"></div>
+  <fieldset id="qcList" hidden>
+    <div class="inline"><button class="primary" id="qcOpen">Start review</button>
+    <button class="secondary" id="showGallery">Gallery</button>
+    <button class="secondary" id="report">Review CSV</button></div>
+    <label id="orderLabel">Review order<select id="reviewOrder">
+      <option value="smart">Smart priority</option>
+      <option value="confidence">Low confidence first</option>
+      <option value="frame">Frame order</option>
+    </select></label>
+    <label>Events<select id="filter">
+      <optgroup label="To review">
+      <option value="review">Needs review</option>
+      <option value="flags">Flagged by me</option>
+      <option value="shape">Merge / split</option>
+      <option value="edge">Boundary-related</option></optgroup>
+      <optgroup label="Findings">
+      <option value="missing">Missing cell candidates</option>
+      <option value="disagreement">Input disagreements</option>
+      <option value="edits">Suggested edits</option>
+      <option value="continuity">Continuity</option>
+      <option value="counts">Count observations</option>
+
+      <option value="follow">Contractions</option>
+      <option value="division">Possible divisions</option>
+      <option value="spots">Small signals</option>
+      <option value="artefact">Possible artefacts</option>
+      </optgroup><optgroup label="History">
+      <option value="skipped">Skipped</option><option value="recheck">Recheck</option>
+      <option value="kept">Kept</option><option value="applied">Applied edits</option>
+      <option value="all">All observations</option></optgroup>
+    </select></label>
+    <select id="qcEvents" size="5" aria-label="Observations"></select>
+  </fieldset>
   <form id="qcForm">
-    <fieldset id="qcParams">
+  <fieldset id="qcParams">
+
+    <details><summary>Review settings</summary>
+    <p class="hint" id="policy">Automatic checks after Segment all. Only strict matches are corrected.</p>
+      <p class="hint">Smart priority puts manual flags, division, missing cells and merge risks first. P3 includes small signals and lower-priority edge events.</p>
+      <label>Correction mode<select id="qcMode"><option value="auto">Auto-correct strict matches</option><option value="review">Review every edit</option></select></label>
+      <label class="check" id="crossOption" hidden><input id="cross" type="checkbox" checked>Use auxiliary band to verify additional splits</label>
+      <label>Contraction follow-up · frames<input id="followup" type="number" min="1" max="24" required value="6"></label>
+      <label>Max. regions after contraction<input id="maxChildren" type="number" min="2" max="4" required value="4"></label>
+      <p class="hint">Two or more sustained regions after contraction are flagged for review. Splits inferred from later frames always need approval.</p>
       <div class="fields">
-        <label>Window (± frames)<input id="windowSize" type="number" min="1" max="12" required value="2"></label>
+        <label>Matching window (± frames)<input id="windowSize" type="number" min="1" max="12" required value="2"></label>
         <label>Search margin (px)<input id="margin" type="number" min="0" max="500" required value="10"></label>
         <label>Max area decrease (%)<input id="decrease" type="number" min="0" max="100" required value="20"></label>
         <label>Min overlap (%)<input id="overlap" type="number" min="1" max="100" required value="30"></label>
         <label>Persistence (frames)<input id="persistence" type="number" min="1" max="2" required value="2"></label>
       </div>
-      <label class="check"><input type="checkbox" id="excludeEdges" checked>Exclude image boundary events</label>
-      <label class="check"><input type="checkbox" id="increases" checked>Show increases and possible divisions</label>
+      <label class="check"><input type="checkbox" id="excludeEdges" checked>Skip edge events in temporal checks</label>
+      <label class="check"><input type="checkbox" id="increases" checked>Review count increases</label>
+      <label class="check"><input type="checkbox" id="areaChanges" checked>Review contractions and expansions (≥2× area difference)</label>
       <label class="check"><input type="checkbox" id="gaps" checked>Show possible missing cells</label>
-      <label class="check"><input type="checkbox" id="suggest" checked>Suggest watershed splits</label>
-      <label>Correction mode<select id="qcMode"><option value="review">Review before applying</option><option value="auto">Apply strict two-cell matches</option></select></label>
-      <details><summary>How matches are scored</summary>
-        <p class="hint">Each reference cell must have its center inside the expanded box and enough of its area inside the target mask. Area is compared with the median combined area of matching groups. For lost overlap, the percentage measures foreground lost inside the previous footprint.</p>
-        <p class="hint">Automatic splits require consistent pairs on both sides for at least two frames each, ≤10% area change, and two substantial parts. Edited frames are protected. Review the results before export.</p>
-      </details>
-      <button class="primary" id="qcRun">Run temporal QC</button>
-    </fieldset>
+      <label class="check"><input type="checkbox" id="suggest" checked>Suggest splits and joins</label>
+      <label class="check"><input type="checkbox" id="spots" checked>Check small signals and stationary artefacts</label>
+      <div class="fields">
+        <label>Peak threshold · σ<input id="spotSigma" type="number" min="2" max="12" step="0.5" value="4" required></label>
+        <label>Max. area · px²<input id="spotArea" type="number" min="1" max="500" value="80" required></label>
+      </div>
+      <p class="hint">Use aligned images. Accept a suggested peak only after checking the surrounding frames.</p>
+    </details>
+  </fieldset>
   </form>
-  <p id="qcStatus" role="status">Complete segmentation or import a full label stack to begin.</p>
-  <fieldset id="qcList" hidden>
-    <label>Local changes<select id="qcEvents" size="6"></select></label>
-    <button class="secondary" id="qcOpen">Inspect selected event</button>
+</section>
+<section class="card" id="cellQuality" hidden>
+  <div class="inline"><h3><small>03</small>Segmentation QC</h3>
+    <button id="qualityRun" class="primary">Run QC</button>
+    <button id="qualityStop" class="secondary" hidden>Stop</button>
+  </div>
+  <p id="qualityStatus" role="status" class="hint">Check segmentation, visibility and spectral measurements.</p>
+  <progress id="qualityProgress" hidden></progress>
+  <fieldset id="qualityControls">
+    <div id="qualityResults" hidden>
+      <div id="qualityStrip"></div><p id="qualityCount"></p>
+      <label>Overlay<select id="qualityMode">
+
+        <option value="seg">Segmentation quality</option>
+        <option value="confidence">Input agreement</option>
+        <option value="fov">Field of view</option>
+        <option value="spectral">Spectral quality</option>
+
+      </select></label>
+      <label>Measurement band<select id="qualityBand"></select></label>
+      <p class="hint">Quality flags only. All masks remain available for tracking.</p>
+      <div class="inline">
+        <button class="secondary" id="qualityShow">Show QC</button>
+        <button class="secondary" id="qualityCsv">QC CSV</button>
+      </div>
+      <details id="qualitySummary"><summary>QC summary</summary>
+        <div id="qualityTables"></div>
+        <b>Masks per frame</b>
+        <canvas id="selectionPlot" width="600" height="144" aria-label="Mask counts by frame"></canvas>
+        <b>Temporal IoU · 0 to 1</b>
+        <canvas id="qualityHist" width="600" height="144" aria-label="Distribution of temporal IoU"></canvas>
+        <p class="hint" id="qualityReasons"></p>
+      </details>
+    </div>
+    <details id="qualityAdvanced"><summary>Advanced settings</summary>
+      <p id="qualityNote" class="hint"></p>
+      <label class="check"><input id="qualityCross" type="checkbox" checked>Compare 1555 and 1658 only</label>
+      <label class="check"><input id="qualityTta" type="checkbox" checked>Test uncertain outlines with TTA</label>
+      <p class="hint">Five full-frame passes where needed. This may take several minutes.</p>
+      <label>Safe border distance · px<input id="qualityMargin" type="number" value="3" min="1" max="50" required></label>
+      <label>1555 effective signal · σ<input id="qualitySigma" type="number" value="3" min="0" max="12" step="0.1" required></label>
+      <label>Review above defect fraction · %<input id="qualityDefects" type="number" value="10" min="0" max="100" step="0.1" required></label>
+      <p id="qualityBands" class="hint"></p>
+      <button id="linkSpectra" class="secondary">Link processing ZIP</button>
+      <input id="spectraFile" type="file" accept=".zip" hidden>
+      <p class="hint">Attach matching spectra and comparison inputs. To reconstruct missing absorbance for a saved project, link its original raw folder and processing ZIP. Your masks stay unchanged.</p>
+    </details>
   </fieldset>
 </section>
-<section class="card" id="export">
-  <h3>05 · Export masks</h3>
-  <p class="hint">Integer labels at original resolution. Background is 0. Current and stack TIFF include applied edits. Original stack preserves the imported or predicted masks before edits.</p>
-  <div class="inline"><button class="secondary" id="save">Current TIFF</button><button class="primary" id="saveAll">Stack TIFF</button></div><div class="inline"><button class="secondary" id="original">Original stack TIFF</button></div>
+<section class="card" id="projectPanel">
+  <button class="secondary" id="handoff">Prepare for tracking →</button>
+  <p id="trackHint" class="hint"></p>
+  <details><summary>Project settings</summary>
+  <div class="inline">
+  <button class="secondary" id="relink" hidden>Link raw folder</button></div>
+  <p class="hint" id="projectHint"></p>
+  <label class="check"><input type="checkbox" id="autosave" checked>Autosave in this browser</label>
+  </details>
 </section>
+<details class="card" id="export">
+  <summary>Export images &amp; masks</summary>
+  <div class="inline"><button class="secondary" id="saveImage">Frame PNG</button>
+    <button class="secondary" id="saveMovie">Stack MP4</button></div>
+  <p class="hint">Full image in the current view and orientation. MP4 uses the playback speed.</p>
+  <label>Mask TIFF<select id="output">
+    <option value="stack">Footprints · full stack</option>
+    <option value="signal">Near-field signal · full stack</option>
+    <option value="original">Before edits · full stack</option>
+    <option value="frame">Footprints · current frame</option>
+    <option value="signalFrame">Near-field signal · current frame</option>
+  </select></label>
+  <details><summary>Advanced settings</summary>
+    <label>Near-field threshold · σ<input id="signalSigma" type="number" min="0" max="12" value="3" step="0.1" required></label>
+    <p class="hint">Footprints estimate cell outlines. Signal masks retain pixels inside each outline above the background threshold, or below it for inverted input. IDs are local to each frame.</p>
+  </details>
+  <label class="check"><input type="checkbox" id="orientTiff">Match view flips for TIFF</label>
+  <p class="hint">ZIP, CSV and default TIFF use original coordinates.</p>
+  <button class="primary" id="save">Download TIFF</button>
+</details>
 </div>
 </div>
 </div>
 </main>
+<dialog id="gtBatch" aria-labelledby="gtBatchTitle">
+  <h2 id="gtBatchTitle">Confirm trajectory</h2>
+  <p id="gtSpan"></p>
+  <label>Review scope
+    <select id="gtScope">
+      <option value="all">Confirm all including rechecks</option>
+      <option value="new">Confirm unreviewed only</option>
+      <option value="range">Confirm frame range</option>
+    </select>
+  </label>
+  <div id="gtBounds" hidden>
+    <div class="gtLine">
+      <label>From frame<input type="number" id="gtFirst" required></label>
+      <label>Through frame<input type="number" id="gtLast" required></label>
+    </div>
+    <label class="check"><input type="checkbox" id="gtInclude" checked>Include rechecks</label>
+  </div>
+  <p id="gtPreviewCount" role="status"></p>
+  <p class="hint">Only this cell changes. Uncertain, unresolvable and missing observations stay unchanged. Masks and IDs are preserved.</p>
+  <div class="gtLine"><button class="secondary" id="gtDismiss">Cancel</button>
+    <button class="primary" id="gtAccept">Confirm</button></div>
+</dialog>
+<dialog id="gtDialog" aria-labelledby="gtRepairTitle">
+  <h2 id="gtRepairTitle">Repair frame</h2>
+  <p id="gtRepairInfo"></p><div id="gtPictures"></div>
+  <p id="gtReasonText" role="status"></p>
+  <div class="gtLine"><button class="secondary" id="gtClose">Discard</button>
+    <button class="primary" id="gtApply">Apply to this frame</button></div>
+</dialog>
+<dialog id="propDialog" aria-labelledby="propTitle">
+  <div class="seedBox">
+    <img id="propSeed" alt="Selected source mask outlined in orange">
+    <div><h2 id="propTitle">Propagate correction</h2>
+      <div id="propSource"></div>
+      <p class="hint" id="propMode"></p>
+      <button class="secondary" id="propLock"></button>
+    </div>
+  </div>
+  <div class="inline">
+    <select aria-label="Direction" id="propDirection">
+      <option value="both">Both directions</option><option value="earlier">Earlier</option><option value="later">Later</option>
+    </select>
+    <select aria-label="Frames per direction" id="propRadius">
+      <option value="1">1 frame</option><option value="2" selected>2 frames</option><option value="3">3 frames</option><option value="4">4 frames</option><option value="5">5 frames</option>
+    </select>
+    <button class="primary" id="propPreview">Preview · SAM 3.1</button>
+  </div>
+  <p class="hint">Each direction stops at a conflict, possible division or weak signal. Orange marks the selected cell. Green shows neighboring masks.</p>
+  <p id="propStatus" role="status"></p>
+  <div id="propRows"></div>
+  <div class="inline propFooter">
+    <button class="secondary" id="propClose">Close</button>
+    <button class="primary" id="propApply" disabled>Apply selected &amp; lock source</button>
+  </div>
+</dialog>
 </body></html>

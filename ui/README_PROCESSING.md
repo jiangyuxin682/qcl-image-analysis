@@ -17,6 +17,15 @@ The app opens at http://127.0.0.1:8766; append `--port 8776` if needed.
 Keep the server running and export before exit. The separate `ui/app.py`
 is the legacy interface.
 
+## Optional cell segmentation
+
+Choose **Cell segmentation** from the sidebar. Use the current on-MS crop or
+open a project ZIP directly, select a processing stage and wavenumber, and
+export corrected mask TIFFs separately. If the ZIP omits raw images, select
+**Choose raw image folder** and point it at the original experiment or
+`stacks` directory. See the [segmentation guide](README_SEGMENTATION.md)
+for ZIP requirements, small near-field signals and temporal review.
+
 ## Standalone viewers in Section 1
 
 **FTIR spectra** and **Incubator operating data** run locally in the browser,
@@ -780,8 +789,8 @@ cleared by new upstream processing or changed model settings or polarity.
 
 Only the final Cellpose-assisted reference positions and settings are exported.
 Reproduction reuses these positions without calling Cellpose. Cell contours
-are available in the original session only. The separate tracking workflow
-can run fresh segmentation on baseline-corrected absorbance.
+are available in the original session only. Use **Cell segmentation** for independent
+instance masks on baseline-corrected absorbance or another available stage.
 
 ### Robust automatic and shared intensity checks
 

@@ -4,7 +4,7 @@ globalThis.QCLProject={
     root.innerHTML=`<label>Export preset<select class="project-preset"><option value="light">Lightweight reproducible settings</option><option value="full">Complete reproducible project</option><option value="custom">Custom export</option></select></label>
       <label class="check"><input type="checkbox" checked disabled data-project-required>Required: processing settings, ROIs, saved pixel selections, input identities, checksums and environment information</label>
       <label class="check"><input type="checkbox" data-export="raw_inputs">Include full raw input images</label>
-      <p>Optional stage images · CSV</p><div class="chips project-stages"></div>
+      <p>Optional stage images · CSV</p><p class="hint">Select a stage to open its images directly in Cell segmentation. Export edited masks separately as TIFF.</p><div class="chips project-stages"></div>
       <label class="check"><input type="checkbox" data-export="auxiliary">Auxiliary arrays: fitted baseline, Fourier mask, background, gain and validity masks</label>
       <label class="check"><input type="checkbox" data-export="tables" checked>CNR, reference-mean and QC tables · CSV</label>
       <label>Section 1 · Full spectrum<select class="project-spectrum"><option value="parameters">Parameters and verification results · original raw data required</option><option value="raw">Include all measured raw bands</option><option value="none">Do not include full spectrum</option></select></label><p class="hint">Includes the last successfully calculated Section 1 spectrum, if available: full-image ROIs, Fourier/SG settings and results. Shared raw images are stored once. This setting is independent of processing-stage CSVs.</p><p class="hint project-export-hint"></p>`;

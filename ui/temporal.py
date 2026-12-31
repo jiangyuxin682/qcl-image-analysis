@@ -19,10 +19,15 @@ class Options:
     suggest: bool = True
     increases: bool = True
     gaps: bool = True
+    area_changes: bool = False
+    max_children: int = 4
+    followup: int = 0  # 0 preserves the original count-only scan API.
 
     def __post_init__(self):
         for key, low, high in (
             ("window", 1, 12),
+            ("followup", 0, 24),
+            ("max_children", 2, 4),
             ("margin", 0, 500),
             ("decrease", 0, 100),
             ("overlap", 1, 100),
@@ -109,7 +114,7 @@ def seeds(groups, region):
     return points.tolist()
 
 
-def consistent_parts(parts, ids, neighbors):
+def consistent_parts(parts, ids, neighbors, minimum=0.5):
     """Require a separate matching neighbor for each proposed half on both sides."""
     for labels in neighbors:
         matched = set()
@@ -119,15 +124,60 @@ def consistent_parts(parts, ids, neighbors):
             j = counts.argmax()
             other = values[j]
             union = region.sum() + np.count_nonzero(labels == other) - counts[j]
-            if not other or other in matched or counts[j] / union < 0.5:
+            if not other or other in matched or counts[j] / union < minimum:
                 return False
             matched.add(other)
     return True
 
 
-def scan(masks, opt):
+def isolated_split(i, cell, group, masks, frames, opt):
+    """Suggest rejoining two touching pieces only with a single mask on both sides."""
+    if i + 1 >= len(masks) or len(group) != 2 or cell.edge:
+        return None
+    labels = masks[i]
+    ids = [key for key, obj in frames[i].items() if obj in group]
+    if len(ids) != 2:
+        return None
+    combined = np.isin(labels, ids)
+    if ndi.label(combined)[1] != 1:
+        return None
+    area = int(combined.sum())
+    change = 100 * (area / cell.area - 1)
+    if abs(change) > opt.decrease:
+        return None
+    strict = min(c.area for c in group) >= max(5, area * 0.15)
+    for t in range(max(0, i - 2), min(len(masks), i + 3)):
+        if t == i:
+            continue
+        overlap = masks[t][combined]
+        keys, sizes = np.unique(overlap[overlap > 0], return_counts=True)
+        if len(keys) != 1:
+            return None
+        ref = frames[t][keys[0]]
+        iou = sizes[0] / (area + ref.area - sizes[0])
+        if ref.edge or iou < 0.65:
+            return None
+        strict &= iou >= 0.9 and abs(area / ref.area - 1) <= 0.1
+    # A recent smaller footprint can precede genuine separation. Never auto-join it.
+    for t in range(max(0, i - opt.followup), i - 1):
+        if np.count_nonzero(masks[t][combined]) < 0.6 * area:
+            strict = False
+    points = []
+    for key in ids:
+        yy, xx = np.nonzero(labels == key)
+        points.append([int(xx[0]), int(yy[0])])
+    return {
+        **event(i, cell, "Possible over-split", 1, 2, change),
+        "action": "merge",
+        "points": points,
+        "strong": bool(strict),
+    }
+
+
+def scan(masks, opt, frames=None):
     """Only a decrease from *past* counts can trigger watershed."""
-    frames = [objects(m) for m in masks]
+    if frames is None:
+        frames = [objects(m) for m in masks]
     issues = []
     for i, labels in enumerate(masks):
         if not i:
@@ -157,14 +207,21 @@ def scan(masks, opt):
             change = 100 * (cell.area - area) / area
             if change < -opt.decrease:
                 kind = "Area loss"
-            elif not stable:
+            elif not stable and not (recovered and opt.followup):
                 kind = "Uncertain decrease"
             elif recovered:
                 kind = "Possible merge"
             else:
                 kind = "Count decrease"
             item = event(i, cell, kind, n, 1, change)
-            if opt.suggest and stable and change >= -opt.decrease and 2 <= n <= 3:
+            # A single flanking pair is useful even at the ends of a short movie.
+            bracketed = bool(opt.followup and recovered and n == 2)
+            if (
+                opt.suggest
+                and (stable or bracketed)
+                and change >= -opt.decrease
+                and 2 <= n <= 3
+            ):
                 region = labels == id_
                 if ndi.label(region)[1] == 1:
                     item["points"] = seeds(
@@ -174,14 +231,24 @@ def scan(masks, opt):
                         item["points"]
                         and n == 2
                         and not cell.edge
-                        and min(len(past), len(future)) >= max(2, opt.persistence)
+                        and (
+                            min(len(past), len(future)) >= max(2, opt.persistence)
+                            or (bracketed and opt.persistence <= 2)
+                        )
                         and all(len(g) == 2 for g in past + future)
                         and abs(change) <= 10
+                        and (
+                            not opt.followup
+                            or all(
+                                abs(cell.area / sum(c.area for c in g) - 1) <= 0.1
+                                for g in ref
+                            )
+                        )
                         and all(not c.edge for g in ref for c in g)
                     )
             issues.append(item)
 
-        if not (opt.increases or opt.gaps):
+        if not (opt.increases or opt.gaps or opt.area_changes):
             continue
         for id_, cell in frames[i - 1].items():
             if opt.exclude_edges and cell.edge:
@@ -194,7 +261,43 @@ def scan(masks, opt):
             if opt.exclude_edges and any(c.edge for c in group):
                 continue
             n = len(group)
+            if opt.area_changes:
+                # Use the smaller footprint for overlap. A tiny remnant can
+                # occupy only a few percent of the larger mask in either frame.
+                x, y, r, b = cell.box
+                pixels = labels[y:b, x:r][masks[i - 1][y:b, x:r] == id_]
+                ids, sizes = np.unique(pixels[pixels > 0], return_counts=True)
+                if len(ids) == 1:
+                    other = frames[i][ids[0]]
+                    ratio = other.area / cell.area
+                    if (
+                        not (opt.exclude_edges and other.edge)
+                        and (ratio <= 0.5 or ratio >= 2)
+                        and sizes[0] >= 0.5 * min(cell.area, other.area)
+                    ):
+                        # Leave many-to-one overlaps to the merge checks.
+                        u, v, right, bottom = other.box
+                        roi = np.s_[v:bottom, u:right]
+                        prior = masks[i - 1][roi][labels[roi] == ids[0]]
+                        if np.any((prior != 0) & (prior != id_)):
+                            continue
+                        issues.append(
+                            event(
+                                i,
+                                cell if ratio < 1 else other,
+                                "Contraction" if ratio < 1 else "Expansion",
+                                1,
+                                1,
+                                100 * (ratio - 1),
+                            )
+                        )
+                        continue
             if n >= 2 and opt.increases:
+                if opt.followup and opt.suggest and n == 2:
+                    correction = isolated_split(i, cell, group, masks, frames, opt)
+                    if correction:
+                        issues.append(correction)
+                        continue
                 # A return to the earlier count after a short merge is not a division.
                 if any(
                     len(observed(t)) >= n for t in range(max(0, i - opt.window), i - 1)
@@ -211,7 +314,9 @@ def scan(masks, opt):
                     event(
                         i,
                         cell,
-                        "Possible division" if sustained else "Count increase",
+                        "Possible division"
+                        if sustained and not opt.followup
+                        else "Count increase",
                         1,
                         n,
                         change,
